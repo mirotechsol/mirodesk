@@ -758,6 +758,7 @@ async function handle(req, env, ctx) {
     const t = now();
     const devs = (await all(env, 'SELECT id, agent_version FROM devices WHERE revoked=0')).filter((d) => verGt(lr.version, d.agent_version));
     for (const d of devs) {
+      await setSetting(env, 'latest_checked', '0');   // a version released minutes ago must be seen now, not after the cache
       await run(env, `DELETE FROM commands WHERE device_id=? AND kind='update' AND delivered_at IS NULL`, d.id);
       await run(env, 'INSERT INTO commands(device_id,kind,created_by,created_at,expires) VALUES(?,?,?,?,?)', d.id, 'update', user.id, t, t + 3 * DAY);
     }
@@ -918,6 +919,7 @@ async function handle(req, env, ctx) {
     if (!d) return err('המחשב לא נמצא', 404);
     const t = now();
     if (m[2] === 'update') {
+      await setSetting(env, 'latest_checked', '0');   // a version released minutes ago must be seen now, not after the cache
       await run(env, `DELETE FROM commands WHERE device_id=? AND kind='update' AND delivered_at IS NULL`, d.id);
       await run(env, 'INSERT INTO commands(device_id,kind,created_by,created_at,expires) VALUES(?,?,?,?,?)', d.id, 'update', user.id, t, t + DAY);
       return J({ ok: true });
