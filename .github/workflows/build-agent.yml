@@ -5,6 +5,8 @@ on:
     branches: [main]
     paths: ['agent/**', 'installer/**', '.github/workflows/build-agent.yml']
     tags: ['v*']
+  release:
+    types: [published]
   workflow_dispatch:
 
 permissions:
@@ -66,7 +68,7 @@ jobs:
           path: installer/Output/MiroDesk_Setup.exe
 
       - name: Publish release
-        if: startsWith(github.ref, 'refs/tags/')
+        if: startsWith(github.ref, 'refs/tags/') || github.event_name == 'release'
         uses: softprops/action-gh-release@v2
         with:
           files: installer/Output/MiroDesk_Setup.exe
