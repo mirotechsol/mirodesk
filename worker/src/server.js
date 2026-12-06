@@ -366,7 +366,10 @@ async function latestRelease(env) {
     try {
       // private repository: set a read-only GITHUB_TOKEN secret (fine-grained, Contents: read) in the Worker
       const gh = { 'user-agent': 'MiroDesk', accept: 'application/vnd.github+json', ...(env.GITHUB_TOKEN ? { authorization: `Bearer ${env.GITHUB_TOKEN}` } : {}) };
-      const r = await fetch(`https://api.github.com/repos/${m[1]}/${m[2]}/releases/latest`, { headers: gh, signal: AbortSignal.timeout(4000) });
+      const api = `https://api.github.com/repos/${m[1]}/${m[2]}/releases/latest`;
+      let r = await fetch(api, { headers: gh, signal: AbortSignal.timeout(4000) });
+      // public repository with a stale/invalid token: retry anonymously
+      if (!r.ok && env.GITHUB_TOKEN) { const r2 = await fetch(api, { headers: { 'user-agent': 'MiroDesk', accept: 'application/vnd.github+json' }, signal: AbortSignal.timeout(4000) }); if (r2.ok) r = r2; }
       await setSetting(env, 'latest_error', r.ok ? '' : `GitHub ${r.status}${r.status === 404 || r.status === 401 ? (env.GITHUB_TOKEN ? ' – הטוקן לא תקין או בלי הרשאה למאגר' : ' – מאגר פרטי: חסר סוד GITHUB_TOKEN ב-Worker') : ''}`);
       if (r.ok) {
         const j = await r.json();
@@ -584,6 +587,7 @@ async function cron(env) {
   const t = now();
   const s = await cfg(env);
   await run(env, 'DELETE FROM sessions WHERE expires < ?', t);
+  try { await latestRelease(env); } catch {}   // keep the newest agent version fresh even with no visitors
   await run(env, 'DELETE FROM login_attempts WHERE first_ts < ? AND (locked_until IS NULL OR locked_until < ?)', t - DAY, t);
   await run(env, 'DELETE FROM audit_log WHERE ts < ?', t - 365 * DAY);
   await run(env, 'DELETE FROM metrics WHERE ts < ?', t - (+s.metrics_days || 30) * DAY);
