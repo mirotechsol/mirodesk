@@ -117,6 +117,7 @@ const en2 = await call('x', 'POST', '/api/agent/enroll', { code, guid: guid2, ho
 assert.equal(en2.s, 200);
 const AH2 = { authorization: 'Bearer ' + en2.j.token, 'x-device': guid2 };
 const rep2 = (extra = {}) => call('x', 'POST', '/api/agent/report', { version: '1.1.0', system: { hostname: 'DESKTOP-7QX2' }, ...extra }, AH2);
+assert.equal((await rep2()).j.label, 'מחשב קבלה – דנה'); ok('agent gets its console name (watermark)');
 let d2 = (await call('a', 'GET', '/api/devices?q=7QX2')).j.devices[0];
 assert.equal(d2.label, 'מחשב קבלה – דנה');
 assert.equal(d2.uninst_secret, undefined); ok('Hebrew computer name from the installer, secret hidden');
@@ -161,6 +162,11 @@ assert.equal(det2.device.pol_status.filter, 'family'); ok('blocked-site log + ap
 
 assert.equal((await call('x', 'POST', '/api/agent/event', { type: 'uninstall', how: 'code' }, AH2)).s, 200);
 assert.ok((await call('a', 'GET', '/api/alerts')).j.alerts.find((a) => a.code === 'uninstalled')); ok('uninstall reported to the console');
+assert.equal((await call('a', 'GET', '/api/devices?q=7QX2')).j.devices.length, 0);
+assert.equal((await rep2()).s, 403); ok('uninstalled PC leaves the lists');
+const en3 = await call('x', 'POST', '/api/agent/enroll', { code, guid: guid2, hostname: 'DESKTOP-7QX2' });
+AH2.authorization = 'Bearer ' + en3.j.token;
+assert.equal((await call('a', 'GET', '/api/devices?q=7QX2')).j.devices[0].label, 'קבלה 2'); ok('reinstall brings it back with its name');
 
 db.prepare(`INSERT OR REPLACE INTO settings(key,value) VALUES('latest_version','1.2.0'),('latest_checked',?)`).run(String(Math.floor(Date.now() / 1000)));
 pr = (await rep2()).j;

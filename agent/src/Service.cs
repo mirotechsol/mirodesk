@@ -100,6 +100,7 @@ namespace MiroDesk
             if (due) { state.LastInventory = Util.Now(); inventoryNow = false; }
             state.CloudOk = true; state.Revoked = false; state.Error = ""; state.LastContact = Util.Now();
             pollSeconds = Math.Max(60, Json.Int(r, "poll_seconds", 300));
+            state.Label = Json.Str(r, "label");
             inventoryHours = Math.Max(1, Json.Int(r, "inventory_hours", 6));
             if (Json.Bool(r, "need_inventory")) inventoryNow = true;
 

@@ -38,6 +38,14 @@ namespace MiroDesk
                 catch (Exception e) { Util.Log("label: " + e.Message); }
                 if (Array.IndexOf(a, "--configure") < 0) return 0;
             }
+            // uninstaller safety net:  MiroDesk.exe --cleanup  – puts DNS, firewall and browser settings back.
+            // Only while the service is stopped (after an approved uninstall); a running protected service keeps its policy.
+            if (a.Contains("--cleanup"))
+            {
+                try { using (var sc = new ServiceController("MiroDesk")) if (sc.Status != ServiceControllerStatus.Stopped) return 1; } catch { }
+                Enforcer.Cleanup();
+                return 0;
+            }
             // uninstaller / manual upgrade:  MiroDesk.exe --gate uninstall|upgrade [code]
             var gi = Array.IndexOf(a, "--gate");
             if (gi >= 0 && args.Length > gi + 1) return Gate.Ask(a[gi + 1], args.Length > gi + 2 ? args[gi + 2] : "");

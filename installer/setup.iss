@@ -14,7 +14,7 @@
   #define ServerUrl "https://desk.example.workers.dev"
 #endif
 #ifndef AppVer
-  #define AppVer "1.1.0"
+  #define AppVer "1.1.1"
 #endif
 
 [Setup]
@@ -66,6 +66,8 @@ Filename: "{app}\MiroDesk.exe"; Description: "הפעלת MiroDesk"; Flags: nowai
 ; InitializeUninstall already had the service lift the protection and restore DNS / firewall / browser settings
 Filename: "{sys}\sc.exe"; Parameters: "stop MiroDesk"; Flags: runhidden; RunOnceId: "StopSvc"
 Filename: "{sys}\taskkill.exe"; Parameters: "/F /IM MiroDesk.exe"; Flags: runhidden; RunOnceId: "KillTray"
+; safety net: DNS / firewall / browser settings back to normal even if the service could not do it
+Filename: "{app}\MiroDesk.exe"; Parameters: "--cleanup"; Flags: runhidden waituntilterminated; RunOnceId: "Cleanup"
 Filename: "{sys}\sc.exe"; Parameters: "delete MiroDesk"; Flags: runhidden; RunOnceId: "DelSvc"
 Filename: "{app}\host\MiroDeskHost.exe"; Parameters: "--uninstall-service"; Flags: runhidden skipifdoesntexist; RunOnceId: "DelHost"
 

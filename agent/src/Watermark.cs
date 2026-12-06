@@ -85,7 +85,11 @@ namespace MiroDesk
             try { scale = Math.Max(1, GetDpiForWindow(Handle)) / 96f; } catch { using (var gg = CreateGraphics()) scale = gg.DpiX / 96f; }
             var lines = new System.Collections.Generic.List<string>();
             if (!string.IsNullOrEmpty(cfg.company)) lines.Add(cfg.company);
-            lines.Add("מחשב: " + Environment.MachineName);
+            var st0 = AgentState.Load();
+            // the name from the installer / console (Hebrew) next to the Windows name the technician needs
+            lines.Add("מחשב: " + (!string.IsNullOrEmpty(st0.Label) && st0.Label != Environment.MachineName ? st0.Label + " · " + Environment.MachineName : Environment.MachineName));
+            var ip = Util.LocalIPv4();
+            if (ip.Length > 0) lines.Add("IP: " + ip);
             if (!string.IsNullOrEmpty(cfg.phone)) lines.Add("תמיכה: " + cfg.phone);
             if (!string.IsNullOrEmpty(cfg.line)) lines.Add(cfg.line);
             var st = AgentState.Load();

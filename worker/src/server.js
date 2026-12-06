@@ -429,7 +429,9 @@ async function agentApi(req, env, path, url) {
   if (M === 'POST' && path === '/api/agent/event') {
     const b = await body(req);
     if (b.type === 'uninstall') {
-      await run(env, 'UPDATE devices SET uninstalled_at=?, unlock_until=NULL WHERE id=?', now(), dev.id);
+      // the PC leaves the lists (like 'remove computer'); reinstalling re-enrolls it. The alert stays open for the admin.
+      await run(env, 'UPDATE devices SET uninstalled_at=?, unlock_until=NULL, revoked=1 WHERE id=?', now(), dev.id);
+      await run(env, `UPDATE alerts SET resolved_at=? WHERE device_id=? AND resolved_at IS NULL AND code<>'uninstalled'`, now(), dev.id);
       await setAlert(env, dev, 'uninstalled', true, 'info', `${dev.label || dev.hostname || 'מחשב'}: התוכנה הוסרה (${b.how === 'code' ? 'בקוד הסרה' : 'באישור מהקונסול'})`);
       await run(env, 'INSERT INTO audit_log(ts,user_id,ip,action,target,details) VALUES(?,?,?,?,?,?)', now(), null, ipOf(req), 'agent_uninstalled', dev.hostname, JSON.stringify({ how: str(b.how, 20) }));
     }
@@ -491,7 +493,9 @@ async function agentApi(req, env, path, url) {
     const snap = await first(env, 'SELECT updated_at FROM hw_snapshot WHERE device_id=?', dev.id);
     const cust = await first(env, 'SELECT * FROM customers WHERE id=?', dev.customer_id);
     const lr = await latestRelease(env);
+    const lab = await first(env, 'SELECT label FROM devices WHERE id=?', dev.id);
     return J({
+      label: lab?.label || '',
       policy: agentPolicy(env, dev, cust, s, url.origin),
       update: lr.version ? { version: lr.version, url: `${url.origin}/api/agent/installer`, sha256: lr.sha256, auto: s.auto_update !== '0' } : null,
       ok: true,
@@ -942,7 +946,7 @@ async function handle(req, env, ctx) {
       const s = await cfg(env);
       const qs = pass ? `?password=${encodeURIComponent(pass)}` : '';
       return J({ ok: true, rd_id: d.rd_id, password: pass, online: online(d), uri: `mirodesk://connection/new/${d.rd_id}${qs}`,
-        server: env.RD_SERVER || s.rd_server || '' });
+        uri_rustdesk: `rustdesk://connection/new/${d.rd_id}${qs}`, server: env.RD_SERVER || s.rd_server || '', key: env.RD_KEY || s.rd_key || '' });
     }
     if (m[2] === 'refresh') { await cmd('inventory'); return J({ ok: true }); }
     if (m[2] === 'rotate') { await cmd('rd_rotate'); return J({ ok: true }); }

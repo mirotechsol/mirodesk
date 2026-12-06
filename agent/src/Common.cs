@@ -1,6 +1,7 @@
 using System;
 using System.Collections.Generic;
 using System.IO;
+using System.Linq;
 using System.Reflection;
 using System.Text;
 using System.Web.Script.Serialization;
@@ -62,6 +63,7 @@ namespace MiroDesk
         public string Customer = "";
         public string Error = "";
         public string RdId = "";
+        public string Label = "";       // display name from the console (shown on the watermark)
         public bool Revoked;
         public string LatestVersion = "";
         public string UpdateStatus = "";
@@ -165,6 +167,33 @@ namespace MiroDesk
         }
         public static int Run(string exe, string args) { string o; return Run(exe, args, out o); }
         public static string Sys(string exe) { return Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.System), exe); }
+        /// <summary>The PC's LAN IPv4 address(es) for the watermark: connected physical/Wi-Fi adapters with a gateway first; at most two.</summary>
+        public static string LocalIPv4()
+        {
+            try
+            {
+                var list = new List<KeyValuePair<int, string>>();
+                foreach (var n in System.Net.NetworkInformation.NetworkInterface.GetAllNetworkInterfaces())
+                {
+                    if (n.OperationalStatus != System.Net.NetworkInformation.OperationalStatus.Up) continue;
+                    var t = n.NetworkInterfaceType;
+                    if (t == System.Net.NetworkInformation.NetworkInterfaceType.Loopback || t == System.Net.NetworkInformation.NetworkInterfaceType.Tunnel) continue;
+                    var d = (n.Description + " " + n.Name).ToLowerInvariant();
+                    if (d.Contains("virtual") || d.Contains("hyper-v") || d.Contains("vmware") || d.Contains("vethernet") || d.Contains("loopback") || d.Contains("bluetooth")) continue;
+                    var p = n.GetIPProperties();
+                    var gw = p.GatewayAddresses.Any(g => g.Address.AddressFamily == System.Net.Sockets.AddressFamily.InterNetwork && !g.Address.Equals(System.Net.IPAddress.Any));
+                    foreach (var a in p.UnicastAddresses)
+                    {
+                        if (a.Address.AddressFamily != System.Net.Sockets.AddressFamily.InterNetwork) continue;
+                        var ip = a.Address.ToString();
+                        if (ip.StartsWith("169.254.") || ip.StartsWith("127.")) continue;
+                        list.Add(new KeyValuePair<int, string>(gw ? 0 : 1, ip));
+                    }
+                }
+                return string.Join(" · ", list.OrderBy(x => x.Key).Select(x => x.Value).Distinct().Take(2));
+            }
+            catch { return ""; }
+        }
         static readonly object logLock = new object();
         public static void Log(string msg)
         {

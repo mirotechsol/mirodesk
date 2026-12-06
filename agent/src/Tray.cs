@@ -69,7 +69,7 @@ namespace MiroDesk
 
         void ApplyWatermark(WatermarkConfig wm, AgentState st)
         {
-            var key = wm == null || !wm.enabled ? "off" : wm.Key() + "|" + st.RdId + "|" + Screen.AllScreens.Length + "|" + File.GetLastWriteTimeUtc(Paths.Logo).Ticks;
+            var key = wm == null || !wm.enabled ? "off" : wm.Key() + "|" + st.RdId + "|" + st.Label + "|" + Util.LocalIPv4() + "|" + Screen.AllScreens.Length + "|" + File.GetLastWriteTimeUtc(Paths.Logo).Ticks;
             if (key == wmKey) return;
             wmKey = key;
             foreach (var w in windows) { w.Close(); w.Dispose(); }

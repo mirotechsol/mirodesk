@@ -379,15 +379,20 @@ async function remoteControl(id) {
     <div class="muted" style="text-align:center">מזהה RustDesk</div>
     <div class="id">${esc(r.rd_id.replace(/(\d{3})(?=\d)/g, '$1 '))}</div>
     ${r.password ? `<div class="pw"><span class="muted">סיסמה:</span><span class="code" id="pw">••••••••••</span><button class="btn sm sec" id="showpw">הצגה</button><button class="btn sm sec" id="cppw">${I('copy', 14)} העתקה</button></div>` : '<div class="banner blue">המחשב עוד לא שלח סיסמה קבועה – הלקוח יתבקש לאשר את החיבור.</div>'}
-    <a class="btn" style="justify-content:center;margin-top:6px" href="${esc(r.uri)}" id="open">${I('remote')} פתיחה ב-MiroDesk</a>
-    <p class="small muted" style="text-align:center;margin:0">לא נפתח? ודאו ש-MiroDesk מותקן במחשב שלכם, או העתיקו את המזהה והסיסמה ידנית.<br>הסיסמה מתחלפת אוטומטית אחרי החיבור.</p>
+    <div class="btns" style="justify-content:center;gap:8px;margin-top:6px"><a class="btn" href="${esc(r.uri)}" id="open">${I('remote')} פתיחה ב-MiroDesk</a>
+      <a class="btn sec" href="${esc(r.uri_rustdesk)}" id="open2">פתיחה ב-RustDesk רגיל</a></div>
+    <p class="small muted" style="text-align:center;margin:0">לא נפתח? ודאו ש-MiroDesk (או RustDesk) מותקן במחשב שלכם, או העתיקו את המזהה והסיסמה ידנית.<br>הסיסמה מתחלפת אוטומטית 10 דקות אחרי החיבור.</p>
+    ${r.server ? `<details class="small"><summary class="muted">הגדרת RustDesk רגיל אצל הטכנאי (פעם אחת)</summary>
+      <p class="small" style="margin:6px 0">ב-RustDesk ← הגדרות ← רשת ← שרת ID/Relay:</p>
+      <div class="pw"><span class="muted">שרת ID:</span><span class="code">${esc(r.server)}</span><button class="btn sm sec" data-cp="${esc(r.server)}">${I('copy', 14)}</button></div>
+      ${r.key ? `<div class="pw"><span class="muted">Key:</span><span class="code" style="font-size:11px">${esc(r.key)}</span><button class="btn sm sec" data-cp="${esc(r.key)}">${I('copy', 14)}</button></div>` : ''}</details>` : ''}
   </div>`, null);
   const sp = $('#showpw', m);
   if (sp) sp.onclick = () => { $('#pw', m).textContent = r.password; sp.remove(); };
   const cp = $('#cppw', m);
   if (cp) cp.onclick = () => copy(r.password, 'הסיסמה הועתקה');
+  $$('[data-cp]', m).forEach((b) => (b.onclick = () => copy(b.dataset.cp)));
   $('#open', m).addEventListener('click', () => setTimeout(() => m.remove(), 800));
-  location.href = r.uri;
 }
 
 // ---------- auth ----------
@@ -660,7 +665,7 @@ on(/^\/audit$/, async (m, q, main) => {
 function wmPreview(s, c = {}) {
   const pos = c.wm_position || 'br';
   return `<div class="wm-prev"><div class="w ${pos}" style="opacity:${(c.wm_opacity ?? 35) / 100 + 0.25}">${s.has_logo ? `<img src="/api/settings/logo?v=${s.logo_ver}" alt="">` : LOGO_ICON(30)}
-    <div><b>${esc(s.wm_company || '')}</b><br>מחשב: DESKTOP-ABC123${s.wm_phone ? `<br>תמיכה: ${esc(s.wm_phone)}` : ''}${c.wm_text ? `<br>${esc(c.wm_text)}` : ''}</div></div><div class="task"></div></div>`;
+    <div><b>${esc(s.wm_company || '')}</b><br>מחשב: קבלה – דנה · DESKTOP-ABC123<br>IP: 192.168.1.23${s.wm_phone ? `<br>תמיכה: ${esc(s.wm_phone)}` : ''}${c.wm_text ? `<br>${esc(c.wm_text)}` : ''}</div></div><div class="task"></div></div>`;
 }
 on(/^\/settings$/, async (m, q, main) => {
   const { settings: s, update: U } = await api('/api/settings');

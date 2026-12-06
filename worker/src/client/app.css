@@ -185,10 +185,10 @@ td .btns{flex-wrap:nowrap}
 .rd{display:grid;gap:10px}
 .rd .id{font-family:OmniWM,Poppins,"Segoe UI",sans-serif;font-size:30px;direction:ltr;text-align:center;letter-spacing:.06em;color:var(--pri)}
 .rd .pw{display:flex;gap:8px;align-items:center;justify-content:center}
-.wm-prev{position:relative;height:180px;border-radius:12px;background:linear-gradient(135deg,#1f4e8c,#3a7bd5 55%,#6aa6f0);overflow:hidden}
+.wm-prev{position:relative;height:210px;border-radius:12px;background:linear-gradient(135deg,#1f4e8c,#3a7bd5 55%,#6aa6f0);overflow:hidden}
 .wm-prev .w{position:absolute;color:#fff;font-size:12px;line-height:1.35;display:flex;gap:8px;align-items:center;text-shadow:0 1px 2px rgba(0,0,0,.35)}
 .wm-prev .w img{max-height:34px;max-width:90px}
-.wm-prev .w.br{bottom:14px;right:14px}.wm-prev .w.bl{bottom:14px;left:14px}.wm-prev .w.tr{top:14px;right:14px}.wm-prev .w.tl{top:14px;left:14px}
+.wm-prev .w.br{bottom:32px;right:14px}.wm-prev .w.bl{bottom:32px;left:14px}.wm-prev .w.tr{top:14px;right:14px}.wm-prev .w.tl{top:14px;left:14px}
 .wm-prev .task{position:absolute;bottom:0;left:0;right:0;height:22px;background:rgba(10,20,40,.55)}
 .chip{display:inline-flex;align-items:center;gap:6px;background:#EEF1F5;border-radius:20px;padding:3px 10px;font-size:12px;color:#3D4A5C}
 .ltr{direction:ltr;unicode-bidi:embed}
