@@ -77,6 +77,7 @@ jobs:
         run: |
           gh release view "v${{ env.APP_VER }}" --repo "${{ github.repository }}" *> $null
           "exists=$([int]($LASTEXITCODE -eq 0))" | Out-File -FilePath $env:GITHUB_OUTPUT -Append
+          exit 0
 
       - name: Publish release
         if: startsWith(github.ref, 'refs/tags/') || github.event_name == 'release' || (github.ref == 'refs/heads/main' && steps.rel.outputs.exists == '0')
