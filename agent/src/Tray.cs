@@ -32,6 +32,13 @@ namespace MiroDesk
             menu.Items.Add("העתקת מזהה התמיכה", null, (s, e) => { var id = AgentState.Load().RdId; if (!string.IsNullOrEmpty(id)) Clipboard.SetText(id); });
             menu.Items.Add("פתיחת חלון התמיכה", null, (s, e) => { var exe = RustDeskHost.Exe; if (exe != null) Process.Start(exe); });
             icon = new NotifyIcon { Icon = MakeIcon(Color.Gray), Visible = true, Text = "MiroDesk", ContextMenuStrip = menu };
+            icon.MouseClick += (s, e) => { if (e.Button == MouseButtons.Left) InfoPopup.Toggle(); };
+            // Windows 11: show the icon next to the clock by default (not behind the arrow). Explorer creates the
+            // NotifyIconSettings entry a few seconds after the icon first appears, so try again a few times.
+            var promote = new Timer { Interval = 4000 };
+            int tries = 0;
+            promote.Tick += (s, e) => { if (Promote() || ++tries >= 15) { promote.Stop(); promote.Dispose(); } };
+            promote.Start();
             timer = new Timer { Interval = 5000 };
             timer.Tick += (s, e) => Refresh();
             timer.Start();
@@ -70,7 +77,7 @@ namespace MiroDesk
         void ApplyWatermark(WatermarkConfig wm, AgentState st)
         {
             var key = wm == null || !wm.enabled ? "off" : wm.Key() + "|" + st.RdId + "|" + st.Label + "|" + Util.LocalIPv4() + "|" + Screen.AllScreens.Length + "|" + File.GetLastWriteTimeUtc(Paths.Logo).Ticks;
-            if (key == wmKey) { foreach (var w in windows) w.KeepOnTop(); return; }
+            if (key == wmKey && windows.All(w => w.Healthy)) { foreach (var w in windows) w.Place(); return; }
             wmKey = key;
             Util.Log("tray: watermark " + (key == "off" ? "off" : "on, screens=" + Screen.AllScreens.Length));
             foreach (var w in windows) { w.Close(); w.Dispose(); }
@@ -100,6 +107,30 @@ namespace MiroDesk
                         MessageBoxDefaultButton.Button1, MessageBoxOptions.RtlReading | MessageBoxOptions.RightAlign);
                 }
             }
+        }
+
+        /// <summary>HKCU\Control Panel\NotifyIconSettings\*: IsPromoted=1 for MiroDesk.exe, only where the user never chose
+        /// (no IsPromoted value yet), so hiding it again in Windows settings is respected.</summary>
+        static bool Promote()
+        {
+            try
+            {
+                using (var root = Registry.CurrentUser.OpenSubKey(@"Control Panel\NotifyIconSettings", true))
+                {
+                    if (root == null) return false;
+                    bool found = false;
+                    foreach (var name in root.GetSubKeyNames())
+                        using (var k = root.OpenSubKey(name, true))
+                        {
+                            var path = k == null ? null : k.GetValue("ExecutablePath") as string;
+                            if (path == null || !path.EndsWith(@"\MiroDesk.exe", StringComparison.OrdinalIgnoreCase)) continue;
+                            found = true;
+                            if (k.GetValue("IsPromoted") == null) { k.SetValue("IsPromoted", 1, RegistryValueKind.DWord); Util.Log("tray: icon shown next to the clock"); }
+                        }
+                    return found;
+                }
+            }
+            catch (Exception e) { Util.Log("tray promote: " + e.Message); return true; }
         }
 
         /// <summary>The MiroDesk app icon (brand/mirodesk-icon.svg) with a status dot.</summary>

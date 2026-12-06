@@ -10,15 +10,19 @@ using System.Windows.Forms;
 namespace MiroDesk
 {
     /// <summary>
-    /// Watermark: a small per-pixel-alpha layered window, sized to the text block only, in a corner of each screen's
-    /// work area (above the taskbar). Click-through, never takes focus, kept top-most like the Windows activation
-    /// watermark. (v1.1.1 placed it on the desktop layer behind the icons; that layer is not reliable on new Windows 11
-    /// builds, so the watermark did not show.)
+    /// Watermark on the desktop background: a small per-pixel-alpha layered window, sized to the text block only, in a
+    /// corner of each screen's work area. It lives in the desktop layer (behind the icons, like the wallpaper), so every
+    /// window covers it. Windows 11 24H2 and later: a child of Progman placed between SHELLDLL_DefView (icons) and WorkerW
+    /// (wallpaper). Earlier Windows: inside the WorkerW behind the icons. If neither is found: a normal window kept right
+    /// above the desktop in the z-order. Click-through, never takes focus.
     /// </summary>
     public class WatermarkWindow : Form
     {
         readonly Screen screen;
         WatermarkConfig cfg;
+        IntPtr parent = IntPtr.Zero, below = IntPtr.Zero;
+        string mode = "";
+        public string Mode { get { return mode; } }
         public WatermarkWindow(Screen s, WatermarkConfig c)
         {
             screen = s; cfg = c;
@@ -32,7 +36,7 @@ namespace MiroDesk
             get
             {
                 var cp = base.CreateParams;
-                cp.ExStyle |= WS_EX_LAYERED | WS_EX_TRANSPARENT | WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE | WS_EX_TOPMOST;
+                cp.ExStyle |= WS_EX_LAYERED | WS_EX_TRANSPARENT | WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE;
                 return cp;
             }
         }
@@ -40,13 +44,71 @@ namespace MiroDesk
         protected override void OnHandleCreated(EventArgs e)
         {
             base.OnHandleCreated(e);
-            try { Render(); } catch (Exception ex) { Util.Log("watermark: " + ex.Message); }
+            try { Attach(); Render(); } catch (Exception ex) { Util.Log("watermark: " + ex.Message); }
         }
         public void Update(WatermarkConfig c) { cfg = c; Render(); }
-        /// <summary>Called from the tray timer: stays above other top-most windows that come and go.</summary>
-        public void KeepOnTop()
+
+        /// <summary>True while the window is still where it belongs (Explorer restarts destroy the desktop layer).</summary>
+        public bool Healthy
         {
-            if (IsHandleCreated) SetWindowPos(Handle, HWND_TOPMOST, 0, 0, 0, 0, SWP_NOACTIVATE | SWP_NOMOVE | SWP_NOSIZE | SWP_SHOWWINDOW);
+            get
+            {
+                if (IsDisposed || !IsHandleCreated || !IsWindow(Handle)) return false;
+                if (mode == "bottom") return true;
+                return parent != IntPtr.Zero && IsWindow(parent) && GetParent(Handle) == parent;
+            }
+        }
+        /// <summary>Called from the tray timer: restores the z-order inside the desktop layer.</summary>
+        public void Place()
+        {
+            if (!IsHandleCreated) return;
+            if (mode == "progman")
+            {
+                SetWindowPos(Handle, below, 0, 0, 0, 0, SWP_NOACTIVATE | SWP_NOMOVE | SWP_NOSIZE | SWP_SHOWWINDOW);
+                var worker = FindWindowEx(parent, IntPtr.Zero, "WorkerW", null);
+                if (worker != IntPtr.Zero) SetWindowPos(worker, Handle, 0, 0, 0, 0, SWP_NOACTIVATE | SWP_NOMOVE | SWP_NOSIZE);
+            }
+            else if (mode == "bottom")
+            {
+                var progman = FindWindow("Progman", null);
+                var prev = progman == IntPtr.Zero ? IntPtr.Zero : GetWindow(progman, GW_HWNDPREV);
+                SetWindowPos(Handle, prev == IntPtr.Zero || prev == Handle ? HWND_BOTTOM : prev, 0, 0, 0, 0, SWP_NOACTIVATE | SWP_NOMOVE | SWP_NOSIZE | SWP_SHOWWINDOW);
+            }
+            else ShowWindow(Handle, 4 /* SW_SHOWNOACTIVATE */);
+        }
+
+        void Attach()
+        {
+            var progman = FindWindow("Progman", null);
+            if (progman != IntPtr.Zero)
+            {
+                IntPtr res;
+                SendMessageTimeout(progman, 0x052C, IntPtr.Zero, IntPtr.Zero, 0, 1000, out res);   // ask Explorer to create the WorkerW layer
+                var defView = FindWindowEx(progman, IntPtr.Zero, "SHELLDLL_DefView", null);
+                if (defView != IntPtr.Zero && FindWindowEx(progman, IntPtr.Zero, "WorkerW", null) != IntPtr.Zero)
+                {
+                    // Windows 11 24H2+: icons and wallpaper are both children of Progman
+                    mode = "progman"; parent = progman; below = defView;
+                }
+                else
+                {
+                    IntPtr found = IntPtr.Zero;
+                    EnumWindows((top, p) =>
+                    {
+                        if (FindWindowEx(top, IntPtr.Zero, "SHELLDLL_DefView", null) != IntPtr.Zero)
+                            found = FindWindowEx(IntPtr.Zero, top, "WorkerW", null);
+                        return true;
+                    }, IntPtr.Zero);
+                    if (found != IntPtr.Zero) { mode = "workerw"; parent = found; }
+                }
+            }
+            if (parent != IntPtr.Zero)
+            {
+                SetParent(Handle, parent);
+            }
+            else mode = "bottom";
+            Place();
+            Util.Log("watermark: desktop layer = " + mode);
         }
 
         void Render()
@@ -54,17 +116,7 @@ namespace MiroDesk
             if (!IsHandleCreated || cfg == null) return;
             float scale = 1f;
             try { scale = Math.Max(1, GetDpiForWindow(Handle)) / 96f; } catch { using (var gg = CreateGraphics()) scale = gg.DpiX / 96f; }
-            var lines = new System.Collections.Generic.List<string>();
-            if (!string.IsNullOrEmpty(cfg.company)) lines.Add(cfg.company);
-            var st0 = AgentState.Load();
-            // the name from the installer / console (Hebrew) next to the Windows name the technician needs
-            lines.Add("מחשב: " + (!string.IsNullOrEmpty(st0.Label) && st0.Label != Environment.MachineName ? st0.Label + " · " + Environment.MachineName : Environment.MachineName));
-            var ip = Util.LocalIPv4();
-            if (ip.Length > 0) lines.Add("IP: " + ip);
-            if (!string.IsNullOrEmpty(cfg.phone)) lines.Add("תמיכה: " + cfg.phone);
-            if (!string.IsNullOrEmpty(cfg.line)) lines.Add(cfg.line);
-            var st = AgentState.Load();
-            if (!string.IsNullOrEmpty(st.RdId)) lines.Add("מזהה תמיכה: " + FormatId(st.RdId));
+            var lines = InfoLines(cfg);
 
             using (var bold = new Font("Segoe UI", 13f * scale, FontStyle.Bold, GraphicsUnit.Pixel))
             using (var reg = new Font("Segoe UI", 12f * scale, FontStyle.Regular, GraphicsUnit.Pixel))
@@ -128,6 +180,21 @@ namespace MiroDesk
             }
         }
         byte opacity = 160;
+        /// <summary>The watermark text: company, computer name (Hebrew label · Windows name), IP, phone, line, support ID.</summary>
+        public static System.Collections.Generic.List<string> InfoLines(WatermarkConfig cfg)
+        {
+            cfg = cfg ?? new WatermarkConfig();
+            var lines = new System.Collections.Generic.List<string>();
+            if (!string.IsNullOrEmpty(cfg.company)) lines.Add(cfg.company);
+            var st = AgentState.Load();
+            lines.Add("מחשב: " + (!string.IsNullOrEmpty(st.Label) && st.Label != Environment.MachineName ? st.Label + " · " + Environment.MachineName : Environment.MachineName));
+            var ip = Util.LocalIPv4();
+            if (ip.Length > 0) lines.Add("IP: " + ip);
+            if (!string.IsNullOrEmpty(cfg.phone)) lines.Add("תמיכה: " + cfg.phone);
+            if (!string.IsNullOrEmpty(cfg.line)) lines.Add(cfg.line);
+            if (!string.IsNullOrEmpty(st.RdId)) lines.Add("מזהה תמיכה: " + FormatId(st.RdId));
+            return lines;
+        }
         static GraphicsPath RoundRect(RectangleF r, float rad)
         {
             var p = new GraphicsPath(); float d = rad * 2;
@@ -148,9 +215,10 @@ namespace MiroDesk
                 var size = new SIZE { cx = bmp.Width, cy = bmp.Height };
                 var src = new POINT { x = 0, y = 0 };
                 var dst = new POINT { x = sx, y = sy };
+                if (parent != IntPtr.Zero) { var o = new POINT(); ClientToScreen(parent, ref o); dst.x -= o.x; dst.y -= o.y; }
                 var blend = new BLENDFUNCTION { BlendOp = 0, BlendFlags = 0, SourceConstantAlpha = opacity, AlphaFormat = 1 };
                 if (!UpdateLayeredWindow(Handle, screenDc, ref dst, ref size, memDc, ref src, 0, ref blend, 2 /* ULW_ALPHA */)) Util.Log("watermark: UpdateLayeredWindow error " + Marshal.GetLastWin32Error());
-                KeepOnTop();
+                Place();
             }
             finally
             {
@@ -158,9 +226,21 @@ namespace MiroDesk
             }
         }
 
-        const int WS_EX_TOPMOST = 0x8, WS_EX_LAYERED = 0x80000, WS_EX_TRANSPARENT = 0x20, WS_EX_TOOLWINDOW = 0x80, WS_EX_NOACTIVATE = 0x8000000;
+        const int GW_HWNDPREV = 3, WS_EX_LAYERED = 0x80000, WS_EX_TRANSPARENT = 0x20, WS_EX_TOOLWINDOW = 0x80, WS_EX_NOACTIVATE = 0x8000000;
         const uint SWP_NOSIZE = 0x1, SWP_NOMOVE = 0x2, SWP_NOACTIVATE = 0x10, SWP_SHOWWINDOW = 0x40;
-        static readonly IntPtr HWND_TOPMOST = new IntPtr(-1);
+        static readonly IntPtr HWND_BOTTOM = new IntPtr(1);
+        delegate bool EnumWindowsProc(IntPtr h, IntPtr p);
+        [DllImport("user32.dll", SetLastError = true)] static extern IntPtr FindWindow(string cls, string name);
+        [DllImport("user32.dll", SetLastError = true)] static extern IntPtr FindWindowEx(IntPtr parent, IntPtr after, string cls, string name);
+        [DllImport("user32.dll")] static extern bool EnumWindows(EnumWindowsProc f, IntPtr p);
+        [DllImport("user32.dll")] static extern IntPtr SendMessageTimeout(IntPtr h, uint msg, IntPtr w, IntPtr l, uint flags, uint timeout, out IntPtr result);
+        [DllImport("user32.dll")] static extern IntPtr SetParent(IntPtr child, IntPtr parent);
+        [DllImport("user32.dll")] static extern IntPtr GetParent(IntPtr h);
+        [DllImport("user32.dll")] static extern IntPtr GetWindow(IntPtr h, int cmd);
+        [DllImport("user32.dll")] static extern bool IsWindow(IntPtr h);
+        [DllImport("user32.dll")] static extern bool ShowWindow(IntPtr h, int cmd);
+        [DllImport("user32.dll")] static extern bool ClientToScreen(IntPtr h, ref POINT p);
+
         [StructLayout(LayoutKind.Sequential)] struct POINT { public int x, y; }
         [StructLayout(LayoutKind.Sequential)] struct SIZE { public int cx, cy; }
         [StructLayout(LayoutKind.Sequential, Pack = 1)] struct BLENDFUNCTION { public byte BlendOp, BlendFlags, SourceConstantAlpha, AlphaFormat; }
