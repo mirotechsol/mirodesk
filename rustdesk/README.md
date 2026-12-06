@@ -21,7 +21,7 @@ DNS: `rd.mirotech.tech` → ה-IP של השרת. זה `RD_SERVER`.
 1. **שרת ומפתח קבועים** – משתני סביבה בזמן הבנייה (נתמך ב-RustDesk): `RENDEZVOUS_SERVER=rd.mirotech.tech`, `RS_PUB_KEY=<המפתח>`.
    ראו https://rustdesk.com/docs/en/self-host/client-configuration/hardcode-settings/
 2. **שם האפליקציה** – `APP_NAME` ב-`libs/hbb_common/src/config.rs` → `MiroDesk` (או `MiroDeskHost` בבנייה השנייה). השם קובע גם את סכמת הקישור `mirodesk://`.
-3. **אייקונים ולוגו** – להחליף את `res/icon.ico`, `res/icon.png`, `res/32x32.png`, `res/128x128*.png`, `flutter/assets/icon.svg` בקבצים מ-`brand/` במאגר הזה.
+3. **אייקונים ולוגו** – להחליף את `res/icon.ico`, `res/icon.png`, `res/32x32.png`, `res/128x128*.png`, `flutter/assets/icon.svg` בקבצים מ-`brand/` במאגר הזה (`mirodesk-icon.svg` הוא המקור; `mirodesk-icon-*.png` ו-`agent/assets/app.ico` נגזרים ממנו). אותו אייקון לשתי הגרסאות: MiroDesk ו-MiroDeskHost.
 4. **צבעים** – `flutter/lib/common.dart` (MyTheme): accent `#1D6FE0`, navy `#13294B`, כתום `#F7801A` – כמו OmniPrint.
 5. **Host בלבד** – בבנייה של MiroDeskHost: ברירת מחדל `verification-method=use-permanent-password`, הסתרת "שליטה במחשב מרוחק" ותפריט ההגדרות (אפשרויות `hide-*` ו-`conn-type=incoming` במערך ההגדרות הקשיחות), והתקנה כשירות (`--install-service`).
 6. **About** – להשאיר את הקרדיט והרישיון של RustDesk, ולהוסיף קישור לקוד המקור של ה-fork (דרישת AGPL).

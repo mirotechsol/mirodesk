@@ -101,6 +101,7 @@ namespace MiroDesk
                 g.TextRenderingHint = TextRenderingHint.AntiAliasGridFit;
                 Image logo = null;
                 try { if (File.Exists(Paths.Logo)) using (var fs = new MemoryStream(File.ReadAllBytes(Paths.Logo))) logo = Image.FromStream(fs); } catch { }
+                if (logo == null && Brand.Icon() != null) logo = new Bitmap(Brand.Icon()); // no customer logo → MiroDesk icon
                 float lineH = 18 * scale, pad = 18 * scale;
                 float textW = 0;
                 for (int i = 0; i < lines.Count; i++) textW = Math.Max(textW, g.MeasureString(lines[i], i == 0 ? bold : reg).Width);

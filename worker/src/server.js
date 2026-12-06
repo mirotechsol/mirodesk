@@ -400,7 +400,7 @@ async function installerResponse(env, fname) {
   if (!r.ok) return null;
   return new Response(r.body, { headers });
 }
-const BRAND_ICON = (size = 42) => `<svg width="${size}" height="${size}" viewBox="0 0 256 256" aria-hidden="true"><rect width="256" height="256" rx="60" fill="#13294B"/><rect x="40" y="58" width="176" height="118" rx="14" fill="none" stroke="#3898FF" stroke-width="14"/><path d="M128 176v30M92 210h72" stroke="#F9841A" stroke-width="14" stroke-linecap="round"/><path d="M104 104l-20 13 20 13M152 104l20 13-20 13" fill="none" stroke="#F9841A" stroke-width="12" stroke-linecap="round" stroke-linejoin="round"/></svg>`;
+const BRAND_ICON = (size = 42) => `<img src="/icon.svg" width="${size}" height="${size}" alt="">`;
 function landingPage(c, s, origin) {
   return html(`<!doctype html><html dir="rtl" lang="he"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
 <title>התקנת MiroDesk</title><style>

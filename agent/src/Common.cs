@@ -144,3 +144,23 @@ namespace MiroDesk
         }
     }
 }
+
+namespace MiroDesk
+{
+    /// <summary>App icon embedded in the exe (assets/icon-256.png); used by the tray and as the default watermark logo.</summary>
+    static class Brand
+    {
+        static System.Drawing.Image _icon;
+        public static System.Drawing.Image Icon()
+        {
+            if (_icon != null) return _icon;
+            try
+            {
+                using (var s = typeof(Brand).Assembly.GetManifestResourceStream("MiroDesk.icon.png"))
+                    if (s != null) { var ms = new System.IO.MemoryStream(); s.CopyTo(ms); _icon = System.Drawing.Image.FromStream(ms); }
+            }
+            catch { }
+            return _icon;
+        }
+    }
+}

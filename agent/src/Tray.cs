@@ -87,17 +87,19 @@ namespace MiroDesk
             }
         }
 
-        /// <summary>Monitor glyph in the brand colours with a status dot.</summary>
+        /// <summary>The MiroDesk app icon (brand/mirodesk-icon.svg) with a status dot.</summary>
         static Icon MakeIcon(Color dot)
         {
             using (var b = new Bitmap(32, 32))
             using (var g = Graphics.FromImage(b))
             {
                 g.SmoothingMode = System.Drawing.Drawing2D.SmoothingMode.AntiAlias;
-                using (var bg = new SolidBrush(Color.FromArgb(19, 41, 75))) g.FillRectangle(bg, 0, 0, 32, 32);
-                using (var p = new Pen(Color.FromArgb(56, 152, 255), 3)) g.DrawRectangle(p, 4, 6, 24, 15);
-                using (var p = new Pen(Color.FromArgb(249, 132, 26), 3)) { g.DrawLine(p, 16, 22, 16, 26); g.DrawLine(p, 11, 27, 21, 27); }
-                using (var d = new SolidBrush(dot)) g.FillEllipse(d, 20, 18, 11, 11);
+                g.InterpolationMode = System.Drawing.Drawing2D.InterpolationMode.HighQualityBicubic;
+                var art = Brand.Icon();
+                if (art != null) g.DrawImage(art, 0, 0, 32, 32);
+                else using (var bg = new SolidBrush(Color.FromArgb(17, 36, 62))) g.FillRectangle(bg, 0, 0, 32, 32);
+                using (var ring = new SolidBrush(Color.FromArgb(17, 36, 62))) g.FillEllipse(ring, 19, 19, 13, 13);
+                using (var d = new SolidBrush(dot)) g.FillEllipse(d, 21, 21, 9, 9);
                 return Icon.FromHandle(b.GetHicon());
             }
         }
