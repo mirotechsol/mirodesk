@@ -500,6 +500,7 @@ async function handle(req, env, ctx) {
     const f = STATIC[path === '/' ? '/index.html' : path];
     return new Response(f.b64 ? unb64(f.body) : f.body, { headers: { 'content-type': f.type, 'cache-control': path === '/' ? 'no-cache' : 'public, max-age=300' } });
   }
+  if (!env.DB) return path.startsWith('/api/') ? err('חסר חיבור D1 בשם DB ב-Worker', 500) : html('<p dir="rtl" style="font-family:Arial">חסר חיבור למסד הנתונים: Settings ← Bindings ← D1, שם המשתנה DB, המסד mirodesk-db.</p>', 500);
   if (path === '/setup') return setupPage(req, env, url);
 
   // installer landing + download (code in the file name, like OmniPrint)
