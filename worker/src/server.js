@@ -382,6 +382,22 @@ async function latestRelease(env) {
           await setSetting(env, 'latest_sha256', String(asset.digest || '').replace(/^sha256:/i, ''));
         }
       }
+      // GitHub API refused (Cloudflare's shared IPs hit the anonymous rate limit, or a token without access):
+      // public repository → read the newest tag from the github.com redirect, which has no API limit
+      if (!r.ok) {
+        const h = await fetch(`https://github.com/${m[1]}/${m[2]}/releases/latest`, { redirect: 'manual', headers: { 'user-agent': 'MiroDesk' }, signal: AbortSignal.timeout(4000) });
+        const tag = (String(h.headers.get('location') || '').match(/\/releases\/tag\/(v?\d+\.\d+\.\d+)$/) || [])[1];
+        if (tag) {
+          const base = `https://github.com/${m[1]}/${m[2]}/releases/download/${tag}/`;
+          let sha = '';
+          try { const x = await fetch(base + 'MiroDesk_Setup.exe.sha256', { headers: { 'user-agent': 'MiroDesk' }, signal: AbortSignal.timeout(4000) }); if (x.ok) sha = (await x.text()).trim().toLowerCase().slice(0, 64); } catch {}
+          await setSetting(env, 'latest_version', tag.replace(/^v/i, ''));
+          await setSetting(env, 'latest_installer', base + 'MiroDesk_Setup.exe');
+          await setSetting(env, 'latest_asset_api', '');
+          await setSetting(env, 'latest_sha256', /^[0-9a-f]{64}$/.test(sha) ? sha : '');
+          await setSetting(env, 'latest_error', '');
+        }
+      }
     } catch {}
     const n = await getSettings(env);
     return { version: n.latest_version || '', url: n.latest_installer || n.installer_url || '', sha256: n.latest_sha256 || '' };
