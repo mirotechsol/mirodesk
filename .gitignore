@@ -1,0 +1,8 @@
+worker/dist/
+worker/test/worker.test.mjs
+agent/bin/
+agent/obj/
+installer/Output/
+rustdesk/host/
+node_modules/
+.DS_Store

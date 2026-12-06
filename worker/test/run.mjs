@@ -1,0 +1,120 @@
+// MiroDesk end-to-end test against an in-memory D1 shim (node:sqlite). Run: node build.mjs && node test/run.mjs
+import { DatabaseSync } from 'node:sqlite';
+import fs from 'node:fs';
+import assert from 'node:assert';
+
+const db = new DatabaseSync(':memory:');
+db.exec(fs.readFileSync('schema.sql', 'utf8'));
+class Stmt {
+  constructor(sql) { this.sql = sql; this.p = []; }
+  bind(...p) { this.p = p.map((x) => (typeof x === 'boolean' ? (x ? 1 : 0) : x)); return this; }
+  async all() { return { results: db.prepare(this.sql).all(...this.p) }; }
+  async first() { return db.prepare(this.sql).get(...this.p) ?? null; }
+  async run() { const r = db.prepare(this.sql).run(...this.p); return { meta: { last_row_id: Number(r.lastInsertRowid), changes: r.changes } }; }
+}
+const env = { SETUP_KEY: 'k123', DB: { prepare: (s) => new Stmt(s), batch: async (a) => { const o = []; for (const s of a) o.push(await s.run()); return o; } } };
+const W = (await import('./worker.test.mjs')).default;
+const jar = {};
+async function call(who, method, path, body, headers = {}) {
+  const h = { ...headers };
+  if (jar[who]) h.cookie = jar[who];
+  let b;
+  if (body instanceof FormData) b = body;
+  else if (body !== undefined) { b = JSON.stringify(body); h['content-type'] = 'application/json'; }
+  const r = await W.fetch(new Request('https://desk.test' + path, { method, headers: h, body: b, redirect: 'manual' }), env, { waitUntil() {} });
+  const sc = r.headers.get('set-cookie');
+  if (sc) jar[who] = sc.split(';')[0];
+  const t = await r.text();
+  let j; try { j = JSON.parse(t); } catch { j = t; }
+  return { s: r.status, j };
+}
+let n = 0; const ok = (name) => console.log(`✓ ${++n}. ${name}`);
+const ADMIN = 'admin@example.com', TECH = 'tech@example.com';
+
+// setup + login
+const fd = new FormData(); fd.set('key', 'k123'); fd.set('email', ADMIN); fd.set('password', 'secret123'); fd.set('name', 'Admin');
+assert.equal((await call('a', 'POST', '/setup', fd)).s, 302); ok('setup creates admin');
+assert.equal((await call('a', 'POST', '/api/auth/login', { email: ADMIN, password: 'bad' })).s, 401);
+assert.equal((await call('a', 'POST', '/api/auth/login', { email: ADMIN, password: 'secret123' })).s, 200); ok('login');
+assert.equal((await call('a', 'GET', '/api/me')).j.user.role, 'admin');
+assert.equal((await call('x', 'GET', '/api/devices')).s, 401); ok('api requires login');
+
+const page = await call('x', 'GET', '/');
+assert.ok(String(page.j).includes('MiroDesk')); ok('panel served');
+
+// customer + install link
+const c = await call('a', 'POST', '/api/customers', { name: 'Test Customer Ltd', phone: '050-0000000', wm_text: 'Customer 1001' });
+assert.equal(c.s, 200);
+const cust = (await call('a', 'GET', `/api/customers/${c.j.id}`)).j.customer;
+const code = cust.install_url.split('/i/')[1];
+assert.match(code, /^M[a-z0-9]{19}$/); ok('customer + install link');
+assert.equal((await call('x', 'GET', `/i/${code}`)).s, 200); ok('landing page');
+
+// agent enroll + report
+const guid = '0f8fad5b-d9cb-469f-a165-70867728950e';
+assert.equal((await call('x', 'POST', '/api/agent/enroll', { code: 'Mbadbadbadbadbadbadb', guid })).s, 404);
+const en = await call('x', 'POST', '/api/agent/enroll', { code, guid, hostname: 'PC-RECEPTION' });
+assert.equal(en.s, 200); ok('agent enroll');
+const AH = { authorization: 'Bearer ' + en.j.token, 'x-device': guid };
+assert.equal((await call('x', 'POST', '/api/agent/report', {}, { ...AH, authorization: 'Bearer nope' })).s, 401); ok('agent auth enforced');
+const rep = (extra = {}) => call('x', 'POST', '/api/agent/report', {
+  version: '1.0.0',
+  system: { hostname: 'PC-RECEPTION', os: 'Microsoft Windows 11 Pro', os_build: '22631', user: 'OFFICE\\user1', manufacturer: 'Dell Inc.', model: 'OptiPlex 7090', serial: 'ABC123', cpu: 'Intel Core i5-10500', ram_gb: 16, disk_total_gb: 476, disk_free_gb: 20, boot_ts: Math.floor(Date.now() / 1000) - 3 * 86400 },
+  metrics: { cpu: 12, ram: 61 },
+  volumes: [{ letter: 'C:', size_gb: 476, free_gb: 60 }],
+  rd: { id: '123456789', version: '1.3.9', password: 'Abcdef123456' },
+  av: [{ name: 'Windows Defender', enabled: true }],
+  ...extra,
+}, AH);
+let r1 = await rep({ hardware: { cpu: { name: 'Intel Core i5-10500', cores: 6, threads: 12 }, disks: [{ model: 'Samsung SSD 980', size_gb: 500, smart_ok: true }] },
+  software: [{ name: 'Google Chrome', version: '120.0' }, { name: '7-Zip', version: '23.01' }] });
+assert.equal(r1.s, 200);
+assert.equal(r1.j.watermark.enabled, true);
+assert.equal(r1.j.watermark.line, 'Customer 1001'); ok('agent report returns watermark config');
+let al = (await call('a', 'GET', '/api/alerts')).j.alerts;
+assert.equal(al.length, 0); ok('no alerts when healthy');
+
+r1 = await rep({ volumes: [{ letter: 'C:', size_gb: 476, free_gb: 9 }], hardware: { disks: [{ model: 'Samsung SSD 980', smart_ok: false }] },
+  software: [{ name: 'Google Chrome', version: '121.0' }, { name: 'AnyDesk', version: '8.0' }] });
+al = (await call('a', 'GET', '/api/alerts')).j.alerts;
+assert.ok(al.find((a) => a.code === 'disk_low' && a.severity === 'critical'));
+assert.ok(al.find((a) => a.code === 'smart_fail')); ok('disk + SMART alerts');
+const devs = (await call('a', 'GET', '/api/devices')).j.devices;
+assert.equal(devs.length, 1);
+assert.equal(devs[0].online, true);
+assert.equal(devs[0].token_hash, undefined);
+assert.equal(devs[0].rd_pass, undefined); ok('devices list hides secrets');
+const det = (await call('a', 'GET', `/api/devices/${devs[0].id}`)).j;
+assert.deepEqual(det.swlog.map((x) => x.change).sort(), ['added', 'removed', 'updated']); ok('software change log');
+const sw = (await call('a', 'GET', '/api/software?q=any')).j.rows;
+assert.equal(sw[0].name, 'AnyDesk'); ok('fleet software search');
+
+// remote control (right-click)
+const rc = await call('a', 'POST', `/api/devices/${devs[0].id}/remote`);
+assert.equal(rc.s, 200);
+assert.equal(rc.j.rd_id, '123456789');
+assert.equal(rc.j.password, 'Abcdef123456');
+assert.ok(rc.j.uri.startsWith('mirodesk://connection/new/123456789')); ok('remote control returns ID + password + URI');
+assert.ok(db.prepare('SELECT rd_pass FROM devices').get().rd_pass.startsWith('enc:v1:')); ok('RustDesk password stored encrypted');
+r1 = await rep();
+assert.equal(r1.j.commands.length, 0);
+db.prepare('UPDATE commands SET not_before=not_before-601').run();
+r1 = await rep();
+assert.equal(r1.j.commands[0].kind, 'rd_rotate'); ok('password rotation 10 minutes after connect');
+assert.ok((await call('a', 'GET', '/api/audit')).j.rows.find((x) => x.action === 'remote_control')); ok('remote session audited');
+
+// technician permissions
+assert.equal((await call('a', 'POST', '/api/users', { email: TECH, password: 'secret123', role: 'tech' })).s, 200);
+await call('t', 'POST', '/api/auth/login', { email: TECH, password: 'secret123' });
+assert.equal((await call('t', 'POST', '/api/settings', { wm_company: 'x' })).s, 403);
+assert.equal((await call('t', 'DELETE', `/api/devices/${devs[0].id}`)).s, 403);
+assert.equal((await call('t', 'POST', `/api/devices/${devs[0].id}/remote`)).s, 200); ok('technician permissions');
+
+// offline cron
+db.prepare('UPDATE devices SET last_seen=last_seen-7200').run();
+const jobs = [];
+await W.scheduled({}, env, { waitUntil: (p) => jobs.push(p) });
+await Promise.all(jobs);
+al = (await call('a', 'GET', '/api/alerts')).j.alerts;
+assert.ok(al.find((a) => a.code === 'offline')); ok('offline alert from cron');
+console.log(`\nAll ${n} tests passed`);

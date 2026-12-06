@@ -1,0 +1,111 @@
+using System;
+using System.Collections.Generic;
+using System.Diagnostics;
+using System.Drawing;
+using System.IO;
+using System.Linq;
+using System.Windows.Forms;
+using Microsoft.Win32;
+
+namespace MiroDesk
+{
+    /// <summary>Runs in every user session (HKLM\...\Run): tray icon, desktop watermark, and messages sent from the panel.</summary>
+    public class TrayContext : ApplicationContext
+    {
+        readonly NotifyIcon icon;
+        readonly Timer timer;
+        readonly List<WatermarkWindow> windows = new List<WatermarkWindow>();
+        string wmKey = "";
+        readonly ToolStripMenuItem statusItem, idItem;
+
+        public TrayContext()
+        {
+            statusItem = new ToolStripMenuItem("…") { Enabled = false };
+            idItem = new ToolStripMenuItem("") { Enabled = false };
+            var menu = new ContextMenuStrip { RightToLeft = RightToLeft.Yes };
+            menu.Items.Add(statusItem);
+            menu.Items.Add(idItem);
+            menu.Items.Add(new ToolStripSeparator());
+            menu.Items.Add("העתקת מזהה התמיכה", null, (s, e) => { var id = AgentState.Load().RdId; if (!string.IsNullOrEmpty(id)) Clipboard.SetText(id); });
+            menu.Items.Add("פתיחת חלון התמיכה", null, (s, e) => { var exe = RustDeskHost.Exe; if (exe != null) Process.Start(exe); });
+            icon = new NotifyIcon { Icon = MakeIcon(Color.Gray), Visible = true, Text = "MiroDesk", ContextMenuStrip = menu };
+            timer = new Timer { Interval = 5000 };
+            timer.Tick += (s, e) => Refresh();
+            timer.Start();
+            SystemEvents.DisplaySettingsChanged += (s, e) => { wmKey = ""; Refresh(); };
+            Refresh();
+        }
+
+        void Refresh()
+        {
+            try
+            {
+                var st = AgentState.Load();
+                var ok = st.CloudOk && Util.Now() - st.LastContact < 1800;
+                icon.Icon = MakeIcon(st.Revoked ? Color.Gray : ok ? Color.FromArgb(22, 163, 74) : Color.FromArgb(220, 38, 38));
+                var text = st.Revoked ? "המחשב הוסר מהניהול" : ok ? "מחובר לתמיכה" : "לא מחובר" + (string.IsNullOrEmpty(st.Error) ? "" : " – " + st.Error);
+                statusItem.Text = text;
+                idItem.Text = string.IsNullOrEmpty(st.RdId) ? "מזהה תמיכה: —" : "מזהה תמיכה: " + st.RdId;
+                icon.Text = ("MiroDesk · " + text).Substring(0, Math.Min(63, ("MiroDesk · " + text).Length));
+                ApplyWatermark(st.Revoked ? null : WatermarkConfig.Load(), st);
+                ShowMessages();
+            }
+            catch (Exception e) { Util.Log("tray: " + e.Message); }
+        }
+
+        void ApplyWatermark(WatermarkConfig wm, AgentState st)
+        {
+            var key = wm == null || !wm.enabled ? "off" : wm.Key() + "|" + st.RdId + "|" + Screen.AllScreens.Length + "|" + File.GetLastWriteTimeUtc(Paths.Logo).Ticks;
+            if (key == wmKey) return;
+            wmKey = key;
+            foreach (var w in windows) { w.Close(); w.Dispose(); }
+            windows.Clear();
+            if (key == "off") return;
+            foreach (var s in Screen.AllScreens)
+            {
+                var w = new WatermarkWindow(s, wm);
+                w.Show();
+                windows.Add(w);
+            }
+        }
+
+        void ShowMessages()
+        {
+            foreach (var f in Directory.GetFiles(Paths.Inbox, "*.json").OrderBy(x => x))
+            {
+                string text;
+                try { text = Json.Str(Json.Obj(File.ReadAllText(f)), "text"); File.Delete(f); }
+                catch { continue; }
+                if (string.IsNullOrEmpty(text)) continue;
+                var company = (WatermarkConfig.Load() ?? new WatermarkConfig()).company;
+                using (var owner = new Form { TopMost = true, ShowInTaskbar = false, Opacity = 0 })
+                {
+                    owner.Show();
+                    MessageBox.Show(owner, text, "הודעה מהתמיכה" + (string.IsNullOrEmpty(company) ? "" : " – " + company), MessageBoxButtons.OK, MessageBoxIcon.Information,
+                        MessageBoxDefaultButton.Button1, MessageBoxOptions.RtlReading | MessageBoxOptions.RightAlign);
+                }
+            }
+        }
+
+        /// <summary>Monitor glyph in the brand colours with a status dot.</summary>
+        static Icon MakeIcon(Color dot)
+        {
+            using (var b = new Bitmap(32, 32))
+            using (var g = Graphics.FromImage(b))
+            {
+                g.SmoothingMode = System.Drawing.Drawing2D.SmoothingMode.AntiAlias;
+                using (var bg = new SolidBrush(Color.FromArgb(19, 41, 75))) g.FillRectangle(bg, 0, 0, 32, 32);
+                using (var p = new Pen(Color.FromArgb(56, 152, 255), 3)) g.DrawRectangle(p, 4, 6, 24, 15);
+                using (var p = new Pen(Color.FromArgb(249, 132, 26), 3)) { g.DrawLine(p, 16, 22, 16, 26); g.DrawLine(p, 11, 27, 21, 27); }
+                using (var d = new SolidBrush(dot)) g.FillEllipse(d, 20, 18, 11, 11);
+                return Icon.FromHandle(b.GetHicon());
+            }
+        }
+
+        protected override void Dispose(bool disposing)
+        {
+            if (disposing) { icon.Visible = false; icon.Dispose(); timer.Dispose(); foreach (var w in windows) w.Dispose(); }
+            base.Dispose(disposing);
+        }
+    }
+}
