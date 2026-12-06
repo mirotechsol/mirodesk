@@ -223,7 +223,7 @@ const flt = (v) => (v === null || v === undefined || v === '' || isNaN(+v) ? nul
 const enrollCode = () => 'M' + rnd(19);
 const DEFAULTS = { poll_seconds: '300', inventory_hours: '6', wm_company: 'Mirotech Solutions', wm_phone: '', disk_warn_pct: '10', disk_crit_pct: '3', metrics_days: '30' };
 async function cfg(env) { return { ...DEFAULTS, ...(await getSettings(env)) }; }
-const pubDevice = (d) => { if (!d) return d; const { token_hash, rd_pass, ...rest } = d; return { ...rest, online: online(d), has_rd_pass: !!rd_pass }; };
+const pubDevice = (d) => { if (!d) return d; const { token_hash, rd_pass, uninst_secret, policy, pol_status, ...rest } = d; return { ...rest, online: online(d), has_rd_pass: !!rd_pass, override: deviceOverride(d), pol_status: jparse(pol_status) }; };
 
 // open / resolve one alert per (device, code)
 async function setAlert(env, dev, code, active, severity = 'warning', message = '') {
@@ -304,6 +304,88 @@ async function watermarkFor(env, dev, s, origin) {
   };
 }
 
+// ---------- policy: content filter, internet lock, uninstall protection ----------
+const FILTER_LEVELS = ['off', 'security', 'family', 'strict'];
+const LOCK_LEVELS = ['off', 'allow', 'full'];
+// built-in category lists (K9-style quick switches); the agent gets them expanded into the block list
+const CATS = {
+  social: ['facebook.com', 'fbcdn.net', 'instagram.com', 'cdninstagram.com', 'tiktok.com', 'tiktokcdn.com', 'tiktokv.com', 'twitter.com', 'x.com', 'twimg.com', 'snapchat.com', 'sc-cdn.net', 'threads.net', 'pinterest.com', 'reddit.com', 'redd.it', 'linkedin.com', 'tumblr.com', 'vk.com'],
+  video: ['youtube.com', 'youtu.be', 'googlevideo.com', 'ytimg.com', 'youtube-nocookie.com', 'netflix.com', 'nflxvideo.net', 'twitch.tv', 'ttvnw.net', 'vimeo.com', 'dailymotion.com', 'disneyplus.com', 'primevideo.com', 'kick.com'],
+  games: ['roblox.com', 'rbxcdn.com', 'epicgames.com', 'fortnite.com', 'steampowered.com', 'steamcommunity.com', 'minecraft.net', 'ea.com', 'battle.net', 'blizzard.com', 'riotgames.com', 'leagueoflegends.com', 'miniclip.com', 'poki.com', 'crazygames.com', 'friv.com', 'y8.com', 'agame.com'],
+  gambling: ['bet365.com', 'williamhill.com', '888.com', '888casino.com', 'pokerstars.com', 'betfair.com', 'bwin.com', 'unibet.com', 'stake.com', 'roobet.com', 'partypoker.com', 'ladbrokes.com', 'paddypower.com', '1xbet.com', 'betway.com'],
+  dating: ['tinder.com', 'gotinder.com', 'bumble.com', 'okcupid.com', 'match.com', 'badoo.com', 'hinge.co', 'grindr.com', 'pof.com', 'happn.com'],
+};
+const CAT_KEYS = Object.keys(CATS);
+const cleanDomains = (v) => [...new Set((Array.isArray(v) ? v : String(v || '').split(/[\s,;]+/))
+  .map((x) => String(x).trim().toLowerCase().replace(/^[a-z]+:\/\//, '').replace(/[/:?#].*$/, '').replace(/^\*\./, '').replace(/^\.+|\.+$/g, '').replace(/^www\./, ''))
+  .filter((x) => x.length <= 253 && /^[a-z0-9-]+(\.[a-z0-9-]+)+$/.test(x)))].slice(0, 2000);
+const bool = (v, def) => (v === undefined || v === null || v === '' ? def : v === true || v === 1 || v === '1' || v === 'true' || v === 'on');
+function normPolicy(p = {}) {
+  return {
+    filter: FILTER_LEVELS.includes(p.filter) ? p.filter : 'off',
+    safesearch: bool(p.safesearch, false),
+    cats: (Array.isArray(p.cats) ? p.cats : String(p.cats || '').split(',')).map((x) => String(x).trim()).filter((x, i, a) => CATS[x] && a.indexOf(x) === i),
+    block: cleanDomains(p.block),
+    allow: cleanDomains(p.allow),
+    lock: LOCK_LEVELS.includes(p.lock) ? p.lock : 'off',
+    protect: bool(p.protect, true),
+  };
+}
+const customerPolicy = (c) => normPolicy({ filter: c?.pol_filter, safesearch: c?.pol_safesearch, cats: c?.pol_cats, block: c?.pol_block, allow: c?.pol_allow, lock: c?.pol_lock, protect: c?.pol_protect });
+const jparse = (s, d = null) => { try { return s ? JSON.parse(s) : d; } catch { return d; } };
+// a PC may override single keys of its customer's policy (e.g. only the internet lock)
+const deviceOverride = (d) => { const o = jparse(d?.policy); return o && typeof o === 'object' ? o : null; };
+const devicePolicy = (d, c) => { const o = deviceOverride(d); return o ? normPolicy({ ...customerPolicy(c), ...o }) : customerPolicy(c); };
+const hostOf = (u) => { try { return new URL(/^[a-z]+:\/\//i.test(u) ? u : 'http://' + u).hostname; } catch { return ''; } };
+function agentPolicy(env, dev, c, s, origin) {
+  const p = devicePolicy(dev, c);
+  const block = new Set(p.block);
+  for (const k of p.cats) CATS[k].forEach((x) => block.add(x));
+  for (const a of p.allow) block.delete(a);
+  return {
+    filter: p.filter, safesearch: p.safesearch || p.filter === 'family' || p.filter === 'strict', block: [...block], allow: p.allow, lock: p.lock,
+    protect: p.protect, allow_uninstall: !p.protect || (dev.unlock_until || 0) > now(), secret: dev.uninst_secret || '',
+    mgmt: [hostOf(origin), hostOf(env.RD_SERVER || s.rd_server || '')].filter(Boolean),
+  };
+}
+// one-time uninstall code: HMAC(secret, 10-minute window) → 6 digits (the agent computes the same)
+async function uninstallCode(secret, win) {
+  const k = await crypto.subtle.importKey('raw', new TextEncoder().encode(secret), { name: 'HMAC', hash: 'SHA-256' }, false, ['sign']);
+  const h = new Uint8Array(await crypto.subtle.sign('HMAC', k, new TextEncoder().encode(String(win))));
+  const n = ((h[0] & 0x7f) << 24) | (h[1] << 16) | (h[2] << 8) | h[3];
+  return String(n % 1000000).padStart(6, '0');
+}
+
+// ---------- agent auto-update: newest version from the GitHub release that installer_url points to ----------
+async function latestRelease(env) {
+  const s = await getSettings(env);
+  const m = String(s.installer_url || '').match(/github\.com\/([\w.-]+)\/([\w.-]+)\/releases/);
+  const fresh = num(s.latest_checked) && now() - num(s.latest_checked) < 300;
+  if (m && !fresh) {
+    await setSetting(env, 'latest_checked', String(now()));
+    try {
+      // private repository: set a read-only GITHUB_TOKEN secret (fine-grained, Contents: read) in the Worker
+      const gh = { 'user-agent': 'MiroDesk', accept: 'application/vnd.github+json', ...(env.GITHUB_TOKEN ? { authorization: `Bearer ${env.GITHUB_TOKEN}` } : {}) };
+      const r = await fetch(`https://api.github.com/repos/${m[1]}/${m[2]}/releases/latest`, { headers: gh, signal: AbortSignal.timeout(4000) });
+      if (r.ok) {
+        const j = await r.json();
+        const asset = (j.assets || []).find((a) => /_Setup\.exe$/i.test(a.name));
+        const ver = String(j.tag_name || '').replace(/^v/i, '');
+        if (/^\d+\.\d+\.\d+$/.test(ver)) await setSetting(env, 'latest_version', ver);
+        if (asset) {
+          await setSetting(env, 'latest_installer', asset.browser_download_url);
+          await setSetting(env, 'latest_asset_api', asset.url);
+          await setSetting(env, 'latest_sha256', String(asset.digest || '').replace(/^sha256:/i, ''));
+        }
+      }
+    } catch {}
+    const n = await getSettings(env);
+    return { version: n.latest_version || '', url: n.latest_installer || n.installer_url || '', sha256: n.latest_sha256 || '' };
+  }
+  return { version: s.latest_version || '', url: s.latest_installer || s.installer_url || '', sha256: s.latest_sha256 || '' };
+}
+const verGt = (a, b) => { const x = String(a || '').split('.').map(Number), y = String(b || '').split('.').map(Number); for (let i = 0; i < 3; i++) { if ((x[i] || 0) !== (y[i] || 0)) return (x[i] || 0) > (y[i] || 0); } return false; };
+
 // ---------- agent API ----------
 async function agentApi(req, env, path, url) {
   const M = req.method;
@@ -321,8 +403,11 @@ async function agentApi(req, env, path, url) {
     const th = hex(await sha256('agent:' + token));
     const t = now();
     const ex = await first(env, 'SELECT * FROM devices WHERE guid=?', guid);
-    if (ex) await run(env, 'UPDATE devices SET customer_id=?, token_hash=?, hostname=?, revoked=0 WHERE id=?', c.id, th, str(b.hostname, 60), ex.id);
-    else await run(env, 'INSERT INTO devices(customer_id,guid,token_hash,hostname,created_at) VALUES(?,?,?,?,?)', c.id, guid, th, str(b.hostname, 60), t);
+    const label = str(String(b.label || '').trim(), 60) || null;      // name typed in the installer (Hebrew is fine)
+    if (ex) await run(env, `UPDATE devices SET customer_id=?, token_hash=?, hostname=?, revoked=0, uninstalled_at=NULL, uninst_secret=COALESCE(uninst_secret,?),
+      label=COALESCE(?,label), label_from_install=CASE WHEN ? IS NULL THEN label_from_install ELSE 1 END WHERE id=?`, c.id, th, str(b.hostname, 60), rnd(32), label, label, ex.id);
+    else await run(env, 'INSERT INTO devices(customer_id,guid,token_hash,hostname,label,label_from_install,uninst_secret,created_at) VALUES(?,?,?,?,?,?,?,?)',
+      c.id, guid, th, str(b.hostname, 60), label, label ? 1 : 0, rnd(32), t);
     return J({ ok: true, token, customer: c.name });
   }
   // authenticated agent calls
@@ -336,9 +421,39 @@ async function agentApi(req, env, path, url) {
     if (!s.wm_logo) return new Response('', { status: 404 });
     return new Response(unb64(s.wm_logo), { headers: { 'content-type': s.wm_logo_type || 'image/png', 'cache-control': 'private, max-age=86400' } });
   }
+  if (M === 'GET' && path === '/api/agent/installer') {
+    const r = await installerResponse(env, 'MiroDesk_Setup.exe');
+    return r || err('installer not available', 503);
+  }
+  // the uninstaller / service tell the cloud that the agent is being removed (only after a valid code or console unlock)
+  if (M === 'POST' && path === '/api/agent/event') {
+    const b = await body(req);
+    if (b.type === 'uninstall') {
+      await run(env, 'UPDATE devices SET uninstalled_at=?, unlock_until=NULL WHERE id=?', now(), dev.id);
+      await setAlert(env, dev, 'uninstalled', true, 'info', `${dev.label || dev.hostname || 'מחשב'}: התוכנה הוסרה (${b.how === 'code' ? 'בקוד הסרה' : 'באישור מהקונסול'})`);
+      await run(env, 'INSERT INTO audit_log(ts,user_id,ip,action,target,details) VALUES(?,?,?,?,?,?)', now(), null, ipOf(req), 'agent_uninstalled', dev.hostname, JSON.stringify({ how: str(b.how, 20) }));
+    }
+    return J({ ok: true });
+  }
   if (M === 'POST' && path === '/api/agent/report') {
     const b = await body(req);
     const t = now();
+    if (!dev.uninst_secret) { dev.uninst_secret = rnd(32); await run(env, 'UPDATE devices SET uninst_secret=? WHERE id=?', dev.uninst_secret, dev.id); }
+    // name typed in the installer of an existing PC (reinstall with /NAME or the name page)
+    if (b.label && String(b.label).trim()) await run(env, 'UPDATE devices SET label=?, label_from_install=1 WHERE id=?', str(String(b.label).trim(), 60), dev.id);
+    // filter / lock / protection as actually applied on the PC
+    if (b.policy_status && typeof b.policy_status === 'object') {
+      const ps = b.policy_status;
+      await run(env, 'UPDATE devices SET pol_status=? WHERE id=?', JSON.stringify({ filter: str(ps.filter, 20), lock: str(ps.lock, 20), dns: !!ps.dns, firewall: !!ps.firewall,
+        protected: !!ps.protected, browsers: !!ps.browsers, error: str(ps.error, 300), ts: t }), dev.id);
+    }
+    // blocked sites since the last report: { domain: count }
+    if (b.blocked && typeof b.blocked === 'object') {
+      const day = Math.floor(t / DAY);
+      const ents = Object.entries(b.blocked).filter(([d]) => /^[a-z0-9.-]{3,253}$/.test(d)).slice(0, 60);
+      if (ents.length) await env.DB.batch(ents.map(([d, n]) => st(env, `INSERT INTO web_blocks(device_id,day,domain,count) VALUES(?,?,?,?)
+        ON CONFLICT(device_id,day,domain) DO UPDATE SET count=count+excluded.count`, dev.id, day, d, Math.max(1, Math.min(100000, num(n) || 1)))));
+    }
     const sys = b.system || {};
     const m = b.metrics || {};
     const rd = b.rd || {};
@@ -374,7 +489,11 @@ async function agentApi(req, env, path, url) {
     const cmds = await all(env, 'SELECT id, kind, payload FROM commands WHERE device_id=? AND delivered_at IS NULL AND expires>? AND COALESCE(not_before,0)<=? ORDER BY id LIMIT 10', dev.id, t, t);
     if (cmds.length) await run(env, `UPDATE commands SET delivered_at=? WHERE id IN (${cmds.map(() => '?').join(',')})`, t, ...cmds.map((c) => c.id));
     const snap = await first(env, 'SELECT updated_at FROM hw_snapshot WHERE device_id=?', dev.id);
+    const cust = await first(env, 'SELECT * FROM customers WHERE id=?', dev.customer_id);
+    const lr = await latestRelease(env);
     return J({
+      policy: agentPolicy(env, dev, cust, s, url.origin),
+      update: lr.version ? { version: lr.version, url: `${url.origin}/api/agent/installer`, sha256: lr.sha256, auto: s.auto_update !== '0' } : null,
       ok: true,
       poll_seconds: Math.max(60, +s.poll_seconds || 300),
       inventory_hours: Math.max(1, +s.inventory_hours || 6),
@@ -395,8 +514,9 @@ async function installerResponse(env, fname) {
     if (obj) return new Response(obj.body, { headers });
   }
   const s = await cfg(env);
-  if (!s.installer_url) return null;
-  const r = await fetch(s.installer_url, { redirect: 'follow' });
+  const src = s.latest_installer || s.installer_url;
+  if (!src) return null;
+  const r = await fetch(src, { redirect: 'follow' });
   if (!r.ok) return null;
   return new Response(r.body, { headers });
 }
@@ -458,6 +578,7 @@ async function cron(env) {
   await run(env, 'DELETE FROM metrics WHERE ts < ?', t - (+s.metrics_days || 30) * DAY);
   await run(env, 'DELETE FROM commands WHERE created_at < ?', t - 30 * DAY);
   await run(env, 'DELETE FROM software_log WHERE ts < ?', t - 365 * DAY);
+  await run(env, 'DELETE FROM web_blocks WHERE day < ?', Math.floor(t / DAY) - 30);
   // devices silent for 30 minutes+
   const silent = await all(env, `SELECT * FROM devices d WHERE revoked=0 AND last_seen IS NOT NULL AND last_seen < ?
     AND NOT EXISTS (SELECT 1 FROM alerts a WHERE a.device_id=d.id AND a.code='offline' AND a.resolved_at IS NULL)`, t - 1800);
@@ -599,7 +720,9 @@ async function handle(req, env, ctx) {
       const s = await cfg(env);
       return J({ settings: { wm_company: s.wm_company, wm_phone: s.wm_phone, poll_seconds: s.poll_seconds, inventory_hours: s.inventory_hours,
         disk_warn_pct: s.disk_warn_pct, disk_crit_pct: s.disk_crit_pct, rd_server: env.RD_SERVER || s.rd_server || '', rd_key: env.RD_KEY || s.rd_key || '',
-        rd_locked: !!env.RD_SERVER, installer_url: s.installer_url || '', has_logo: !!s.wm_logo, logo_ver: +(s.wm_logo_ver || 0) } });
+        rd_locked: !!env.RD_SERVER, installer_url: s.installer_url || '', has_logo: !!s.wm_logo, logo_ver: +(s.wm_logo_ver || 0), auto_update: s.auto_update !== '0' },
+        update: await (async () => { const lr = await latestRelease(env); const vs = await all(env, 'SELECT agent_version AS v, COUNT(*) AS n FROM devices WHERE revoked=0 AND agent_version IS NOT NULL GROUP BY 1');
+          return { latest: lr.version, outdated: lr.version ? vs.filter((x) => verGt(lr.version, x.v)).reduce((a, x) => a + x.n, 0) : 0, versions: vs }; })() });
     }
     if (M === 'POST') {
       const no = adminOnly(); if (no) return no;
@@ -607,9 +730,24 @@ async function handle(req, env, ctx) {
       for (const k of ['wm_company', 'wm_phone', 'poll_seconds', 'inventory_hours', 'disk_warn_pct', 'disk_crit_pct', 'rd_server', 'rd_key', 'installer_url']) {
         if (b[k] !== undefined) await setSetting(env, k, String(b[k]).trim().slice(0, 300));
       }
+      if (b.auto_update !== undefined) await setSetting(env, 'auto_update', bool(b.auto_update, true) ? '1' : '0');
+      if (b.installer_url !== undefined) await setSetting(env, 'latest_checked', '0');
       await audit(env, req, user, 'settings_saved');
       return J({ ok: true });
     }
+  }
+  if (M === 'POST' && path === '/api/settings/update-all') {
+    const no = adminOnly(); if (no) return no;
+    const lr = await latestRelease(env);
+    if (!lr.version) return err('לא נמצאה גרסה חדשה. בדקו את "קישור לקובץ ההתקנה" (GitHub Releases).');
+    const t = now();
+    const devs = (await all(env, 'SELECT id, agent_version FROM devices WHERE revoked=0')).filter((d) => verGt(lr.version, d.agent_version));
+    for (const d of devs) {
+      await run(env, `DELETE FROM commands WHERE device_id=? AND kind='update' AND delivered_at IS NULL`, d.id);
+      await run(env, 'INSERT INTO commands(device_id,kind,created_by,created_at,expires) VALUES(?,?,?,?,?)', d.id, 'update', user.id, t, t + 3 * DAY);
+    }
+    await audit(env, req, user, 'update_all', lr.version, { devices: devs.length });
+    return J({ ok: true, count: devs.length, version: lr.version });
   }
   if (path === '/api/settings/logo') {
     if (M === 'GET') {
@@ -669,7 +807,7 @@ async function handle(req, env, ctx) {
     if (M === 'GET') {
       const devices = await all(env, 'SELECT * FROM devices WHERE customer_id=? AND revoked=0 ORDER BY COALESCE(label,hostname)', c.id);
       const alerts = await all(env, `SELECT a.*, d.hostname, d.label FROM alerts a JOIN devices d ON d.id=a.device_id WHERE a.customer_id=? AND a.resolved_at IS NULL ORDER BY a.started_at DESC`, c.id);
-      return J({ customer: { ...c, install_url: `${origin}/i/${c.enroll_code}` }, devices: devices.map(pubDevice), alerts });
+      return J({ customer: { ...c, install_url: `${origin}/i/${c.enroll_code}`, policy: customerPolicy(c) }, devices: devices.map(pubDevice), alerts, cats: CAT_KEYS });
     }
     if (M === 'PUT') {
       const b = await body(req);
@@ -693,6 +831,18 @@ async function handle(req, env, ctx) {
     return J({ ok: true });
   }
 
+  if (M === 'PUT' && (m = path.match(/^\/api\/customers\/(\d+)\/policy$/))) {
+    const c = await first(env, 'SELECT * FROM customers WHERE id=?', +m[1]);
+    if (!c) return err('הלקוח לא נמצא', 404);
+    const b = await body(req);
+    const p = normPolicy({ ...customerPolicy(c), ...b });
+    if (!p.protect && !isAdmin) return err('רק מנהל יכול לבטל הגנה מהסרה', 403);
+    await run(env, 'UPDATE customers SET pol_filter=?, pol_safesearch=?, pol_cats=?, pol_block=?, pol_allow=?, pol_lock=?, pol_protect=? WHERE id=?',
+      p.filter, p.safesearch ? 1 : 0, p.cats.join(','), p.block.join('\n'), p.allow.join('\n'), p.lock, p.protect ? 1 : 0, c.id);
+    await audit(env, req, user, 'policy_customer', c.name, { filter: p.filter, lock: p.lock, protect: p.protect, cats: p.cats, block: p.block.length, allow: p.allow.length });
+    return J({ ok: true, policy: p });
+  }
+
   // ----- devices -----
   if (path === '/api/devices' && M === 'GET') {
     const q = `%${(url.searchParams.get('q') || '').trim()}%`;
@@ -713,7 +863,11 @@ async function handle(req, env, ctx) {
       const sessions = await all(env, 'SELECT r.*, u.name, u.email FROM remote_sessions r JOIN users u ON u.id=r.user_id WHERE r.device_id=? ORDER BY r.started_at DESC LIMIT 20', d.id);
       let hardware = null;
       try { hardware = hw ? JSON.parse(hw.json) : null; } catch {}
-      return J({ device: pubDevice(d), hardware, hw_updated: hw?.updated_at || null, software, swlog, metrics, alerts, sessions });
+      const c = await first(env, 'SELECT * FROM customers WHERE id=?', d.customer_id);
+      const blocks = await all(env, 'SELECT domain, SUM(count) AS n, MAX(day) AS last_day FROM web_blocks WHERE device_id=? AND day>=? GROUP BY domain ORDER BY n DESC LIMIT 100', d.id, Math.floor(now() / DAY) - 7);
+      const s = await cfg(env);
+      return J({ device: pubDevice(d), hardware, hw_updated: hw?.updated_at || null, software, swlog, metrics, alerts, sessions,
+        policy: devicePolicy(d, c), customer_policy: customerPolicy(c), blocks, cats: CAT_KEYS, latest_version: s.latest_version || '' });
     }
     if (M === 'PUT') {
       const b = await body(req);
@@ -727,6 +881,44 @@ async function handle(req, env, ctx) {
       await audit(env, req, user, 'device_removed', d.hostname);
       return J({ ok: true });
     }
+  }
+  if (M === 'PUT' && (m = path.match(/^\/api\/devices\/(\d+)\/policy$/))) {
+    const d = await first(env, 'SELECT * FROM devices WHERE id=? AND revoked=0', +m[1]);
+    if (!d) return err('המחשב לא נמצא', 404);
+    const b = await body(req);
+    let o = null;
+    if (!b.inherit) {
+      // keep only the keys that were sent, normalised; merged over any earlier override
+      const n = normPolicy({ ...devicePolicy(d, await first(env, 'SELECT * FROM customers WHERE id=?', d.customer_id)), ...(b.policy || {}) });
+      o = { ...(deviceOverride(d) || {}) };
+      for (const k of Object.keys(b.policy || {})) if (k in n) o[k] = n[k];
+      if (o.protect === false && !isAdmin) return err('רק מנהל יכול לבטל הגנה מהסרה', 403);
+    }
+    await run(env, 'UPDATE devices SET policy=? WHERE id=?', o ? JSON.stringify(o) : null, d.id);
+    await audit(env, req, user, 'policy_device', d.label || d.hostname, o || { inherit: true });
+    return J({ ok: true });
+  }
+  if (M === 'POST' && (m = path.match(/^\/api\/devices\/(\d+)\/(update|unlock|uninstall-code)$/))) {
+    const d = await first(env, 'SELECT * FROM devices WHERE id=? AND revoked=0', +m[1]);
+    if (!d) return err('המחשב לא נמצא', 404);
+    const t = now();
+    if (m[2] === 'update') {
+      await run(env, `DELETE FROM commands WHERE device_id=? AND kind='update' AND delivered_at IS NULL`, d.id);
+      await run(env, 'INSERT INTO commands(device_id,kind,created_by,created_at,expires) VALUES(?,?,?,?,?)', d.id, 'update', user.id, t, t + DAY);
+      return J({ ok: true });
+    }
+    const no = adminOnly(); if (no) return no;
+    if (m[2] === 'unlock') {
+      const b = await body(req);
+      const min = Math.min(24 * 60, Math.max(0, num(b.minutes) ?? 60));
+      await run(env, 'UPDATE devices SET unlock_until=? WHERE id=?', min ? t + min * 60 : null, d.id);
+      await audit(env, req, user, min ? 'uninstall_unlocked' : 'uninstall_relocked', d.label || d.hostname, { minutes: min });
+      return J({ ok: true, until: min ? t + min * 60 : null });
+    }
+    if (!d.uninst_secret) return err('המחשב עוד לא קיבל את הגדרות ההגנה. נסו שוב אחרי הדיווח הבא.');
+    const win = Math.floor(t / 600);
+    await audit(env, req, user, 'uninstall_code', d.label || d.hostname);
+    return J({ ok: true, code: await uninstallCode(d.uninst_secret, win), valid_until: (win + 2) * 600 });
   }
   if (M === 'POST' && (m = path.match(/^\/api\/devices\/(\d+)\/(remote|refresh|rotate|message)$/))) {
     const d = await first(env, 'SELECT * FROM devices WHERE id=? AND revoked=0', +m[1]);

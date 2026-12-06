@@ -12,7 +12,13 @@ namespace MiroDesk
         Thread worker;
         public AgentService() { ServiceName = "MiroDesk"; CanStop = true; CanShutdown = true; }
         protected override void OnStart(string[] args) { worker = new Thread(() => new Engine(stop).Run()) { IsBackground = true }; worker.Start(); }
-        protected override void OnStop() { stop.Set(); if (worker != null) worker.Join(10000); }
+        protected override void OnStop()
+        {
+            stop.Set();
+            if (worker != null) worker.Join(10000);
+            // unprotected PC: put the network back as it was. Protected PC: only SYSTEM can stop us (update, shutdown) – keep the lock.
+            try { if (!PolicyState.Load().ServiceProtected && !Gate.Uninstalling) Enforcer.Cleanup(); else if (Enforcer.Proxy != null) Enforcer.Proxy.Dispose(); } catch { }
+        }
         protected override void OnShutdown() { OnStop(); }
     }
 
@@ -26,6 +32,8 @@ namespace MiroDesk
         int pollSeconds = 300, inventoryHours = 6;
         bool inventoryNow = true;
         string pendingRdPassword;                       // set locally, not yet confirmed by the cloud
+        bool updateNow;                                 // "update" command from the console
+        PolicyConfig policy;
         readonly List<Dictionary<string, object>> results = new List<Dictionary<string, object>>();
 
         public Engine(ManualResetEvent stop) { this.stop = stop; }
@@ -36,6 +44,12 @@ namespace MiroDesk
             Util.Log("MiroDesk agent " + Util.Version + " started");
             state = AgentState.Load();
             state.Version = Util.Version;
+            if (Updater.AfterStart()) state.UpdateStatus = "עודכן לגרסה " + Util.Version;
+            // the policy applies from boot, before the cloud answers (DNS may already point at our resolver)
+            policy = PolicyConfig.Load();
+            if (policy != null) { try { Enforcer.Apply(policy, state); } catch (Exception e) { Util.Log("policy at start: " + e.Message); } }
+            Gate.OnUninstall = how => { try { using (var c = new Cloud(AgentConfig.Load(), 15)) c.Post("api/agent/event", new Dictionary<string, object> { { "type", "uninstall" }, { "how", how } }); } catch { } };
+            new Thread(() => Gate.Loop(stop)) { IsBackground = true, Name = "gate" }.Start();
             while (!stop.WaitOne(0))
             {
                 try { Tick(); }
@@ -72,6 +86,9 @@ namespace MiroDesk
                 { "pending_reboot", Inventory.PendingReboot() },
                 { "rd", RemoteInfo() },
             };
+            if (cfg.LabelPending && !string.IsNullOrEmpty(cfg.Label)) body["label"] = cfg.Label;
+            if (policy != null) body["policy_status"] = Enforcer.Status(state);
+            if (Enforcer.Proxy != null) { var bl = Enforcer.Proxy.TakeBlocked(); if (bl.Count > 0) body["blocked"] = bl; }
             if (results.Count > 0) body["results"] = results.ToArray();
             if (due) { body["hardware"] = Inventory.Hardware(); body["software"] = Inventory.Software(); }
 
@@ -79,6 +96,7 @@ namespace MiroDesk
             using (var c = new Cloud(cfg)) r = c.Post("api/agent/report", body);
             results.Clear();
             pendingRdPassword = null;
+            if (cfg.LabelPending) { cfg.LabelPending = false; cfg.Save(); }
             if (due) { state.LastInventory = Util.Now(); inventoryNow = false; }
             state.CloudOk = true; state.Revoked = false; state.Error = ""; state.LastContact = Util.Now();
             pollSeconds = Math.Max(60, Json.Int(r, "poll_seconds", 300));
@@ -88,16 +106,42 @@ namespace MiroDesk
             var rd = Json.Sub(r, "rd");
             if (rd != null) RustDeskHost.ApplyServer(Json.Str(rd, "server"), Json.Str(rd, "key"));
             SaveWatermark(Json.Sub(r, "watermark"));
+            ApplyPolicy(PolicyConfig.From(Json.Sub(r, "policy")));
             object cmds;
             if (r.TryGetValue("commands", out cmds) && cmds is System.Collections.ArrayList)
                 foreach (var o in (System.Collections.ArrayList)cmds) Execute(o as Dictionary<string, object>);
+            UpdateTick(Json.Sub(r, "update"));
+        }
+
+        void ApplyPolicy(PolicyConfig p)
+        {
+            if (p == null || Gate.Uninstalling) return;
+            if (policy == null || policy.Key() != p.Key() || policy.secret != p.secret || !File.Exists(Paths.Policy)) { p.Save(); Util.Log("policy: " + p.filter + " / lock " + p.@lock + " / protect " + p.protect); }
+            policy = p;
+            Enforcer.Apply(p, state);
+        }
+
+        /// <summary>Auto-update like OmniPrint: at night (00:00–05:00), or any time once a version is 3 days old, or right away from the console.</summary>
+        void UpdateTick(Dictionary<string, object> up)
+        {
+            if (up == null || Gate.Uninstalling) return;
+            var v = Json.Str(up, "version");
+            if (v != state.LatestVersion) { state.LatestVersion = v; state.LatestSeenAt = Util.Now(); }
+            if (!Updater.IsNewer(v)) { updateNow = false; return; }
+            var now = Util.Now();
+            var auto = Json.Bool(up, "auto") && now - state.LastUpdateTry > 20 * 3600 && (DateTime.Now.Hour < 5 || now - state.LatestSeenAt > 3 * 86400);
+            if (!updateNow && !auto) return;
+            updateNow = false;
+            state.LastUpdateTry = now;
+            try { state.UpdateStatus = "מתעדכן לגרסה " + v; state.Save(); Updater.Start(cfg, Json.Str(up, "url"), Json.Str(up, "sha256"), v); }
+            catch (Exception e) { state.UpdateStatus = "העדכון נכשל: " + e.Message; Util.Log("update: " + e.Message); }
         }
 
         void Enroll()
         {
             using (var c = new Cloud(cfg))
             {
-                var r = c.Post("api/agent/enroll", new Dictionary<string, object> { { "code", cfg.Code }, { "guid", cfg.Guid }, { "hostname", Environment.MachineName } });
+                var r = c.Post("api/agent/enroll", new Dictionary<string, object> { { "code", cfg.Code }, { "guid", cfg.Guid }, { "hostname", Environment.MachineName }, { "label", cfg.Label ?? "" } });
                 cfg.Token = Json.Str(r, "token");
                 cfg.Save();
                 state.Customer = Json.Str(r, "customer");
@@ -139,6 +183,7 @@ namespace MiroDesk
                 switch (kind)
                 {
                     case "inventory": inventoryNow = true; break;
+                    case "update": updateNow = true; res = Updater.IsNewer(state.LatestVersion) ? "updating" : "up to date"; break;
                     case "rd_rotate": RotatePassword(); ok = pendingRdPassword != null; break;
                     case "message":
                         var p = Json.Sub(c, "payload");

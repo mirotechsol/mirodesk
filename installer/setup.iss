@@ -2,7 +2,11 @@
 ; Build:  ISCC.exe /DServerUrl=https://desk.example.workers.dev setup.iss
 ; The customer's install code is read from the downloaded file name:
 ;   MiroDesk_Setup_<CODE>.exe     (the cloud adds the code when serving /dl/<CODE>)
-; or from the command line:  MiroDesk_Setup.exe /CODE=<CODE> /VERYSILENT   (RMM / GPO deployment)
+; or from the command line:  MiroDesk_Setup.exe /CODE=<CODE> /NAME="מחשב קבלה" /VERYSILENT   (RMM / GPO deployment)
+; The computer name typed on the name page (Hebrew is fine) is how the PC appears in the console.
+; Uninstall protection: when the console protects the PC, uninstalling (and a manual reinstall by an administrator) needs a
+; one-time code from the console (device page → "קוד הסרה"), or "allow removal" there. Silent: /UNLOCK=<code>.
+; The agent's own auto-update runs this installer as SYSTEM and is never asked for a code.
 ; Installs: the agent service (inventory + watermark config), the tray (watermark, status, messages)
 ; and, when present in ..\rustdesk\host\, the embedded MiroDesk Host (RustDesk fork, incoming-only).
 
@@ -10,7 +14,7 @@
   #define ServerUrl "https://desk.example.workers.dev"
 #endif
 #ifndef AppVer
-  #define AppVer "1.0.0"
+  #define AppVer "1.1.0"
 #endif
 
 [Setup]
@@ -44,6 +48,7 @@ Name: "he"; MessagesFile: "compiler:Languages\Hebrew.isl"
 [Dirs]
 Name: "{commonappdata}\MiroDesk"
 Name: "{commonappdata}\MiroDesk\inbox"; Permissions: users-modify
+Name: "{commonappdata}\MiroDesk\gate"; Permissions: admins-modify
 
 [Files]
 Source: "..\agent\bin\Release\net48\MiroDesk.exe"; DestDir: "{app}"; Flags: ignoreversion
@@ -58,6 +63,7 @@ Root: HKLM; Subkey: "Software\Microsoft\Windows\CurrentVersion\Run"; ValueType: 
 Filename: "{app}\MiroDesk.exe"; Description: "הפעלת MiroDesk"; Flags: nowait postinstall runasoriginaluser skipifsilent
 
 [UninstallRun]
+; InitializeUninstall already had the service lift the protection and restore DNS / firewall / browser settings
 Filename: "{sys}\sc.exe"; Parameters: "stop MiroDesk"; Flags: runhidden; RunOnceId: "StopSvc"
 Filename: "{sys}\taskkill.exe"; Parameters: "/F /IM MiroDesk.exe"; Flags: runhidden; RunOnceId: "KillTray"
 Filename: "{sys}\sc.exe"; Parameters: "delete MiroDesk"; Flags: runhidden; RunOnceId: "DelSvc"
@@ -68,8 +74,75 @@ Type: filesandordirs; Name: "{commonappdata}\MiroDesk"
 
 [Code]
 var
-  Code: string;
-  CodePage: TInputQueryWizardPage;
+  Code, PcName: string;
+  WasInstalled: Boolean;
+  CodePage, NamePage: TInputQueryWizardPage;
+
+function IsSystemAccount(): Boolean;
+begin
+  Result := CompareText(GetUserNameString(), 'SYSTEM') = 0;
+end;
+
+{ small RTL dialog asking for the one-time uninstall code (works in setup and in the uninstaller) }
+function AskUnlockCode(msg: string): string;
+var f: TSetupForm; lbl: TNewStaticText; ed: TNewEdit; ok, cancel: TNewButton;
+begin
+  Result := '';
+  f := CreateCustomForm(ScaleX(380), ScaleY(170), False, True);
+  try
+    f.Caption := 'MiroDesk – המחשב מוגן';
+    lbl := TNewStaticText.Create(f); lbl.Parent := f; lbl.AutoSize := False; lbl.WordWrap := True;
+    lbl.SetBounds(ScaleX(16), ScaleY(14), f.ClientWidth - ScaleX(32), ScaleY(56)); lbl.Caption := msg;
+    ed := TNewEdit.Create(f); ed.Parent := f; ed.SetBounds(ScaleX(16), ScaleY(76), f.ClientWidth - ScaleX(32), ScaleY(24));
+    ok := TNewButton.Create(f); ok.Parent := f; ok.Caption := 'אישור'; ok.ModalResult := mrOk; ok.Default := True;
+    ok.SetBounds(f.ClientWidth - ScaleX(16 + 90), ScaleY(118), ScaleX(90), ScaleY(28));
+    cancel := TNewButton.Create(f); cancel.Parent := f; cancel.Caption := 'ביטול'; cancel.ModalResult := mrCancel; cancel.Cancel := True;
+    cancel.SetBounds(ScaleX(16), ScaleY(118), ScaleX(90), ScaleY(28));
+    f.ActiveControl := ed;
+    if f.ShowModal() = mrOk then Result := Trim(ed.Text);
+  finally
+    f.Free();
+  end;
+end;
+
+{ asks the running service (SYSTEM) to allow 'uninstall' or 'upgrade'; True = go ahead }
+function PassGate(exe, kind, action: string; uninst: Boolean): Boolean;
+var rc, tries: Integer; code: string; silent: Boolean;
+begin
+  Result := True;
+  if not FileExists(exe) then exit;
+  if uninst then silent := UninstallSilent() else silent := WizardSilent();
+  code := Trim(ExpandConstant('{param:UNLOCK|}'));
+  tries := 0;
+  while True do begin
+    if not Exec(exe, '--gate ' + kind + ' ' + code, '', SW_HIDE, ewWaitUntilTerminated, rc) then rc := 0;
+    if rc = 0 then exit;
+    if rc = 2 then begin
+      if silent then begin Result := False; exit; end;
+      if MsgBox('שירות MiroDesk לא ענה. לנסות שוב?', mbError, MB_RETRYCANCEL) <> IDRETRY then begin Result := False; exit; end;
+    end else begin
+      if (code <> '') and (tries > 0) then MsgBox('הקוד שגוי או שפג תוקפו. בקשו קוד חדש מהתמיכה.', mbError, MB_OK);
+      if silent then begin Result := False; exit; end;
+      code := AskUnlockCode('המחשב מוגן מפני ' + action + ' על ידי מרכז הבקרה. הזינו את קוד ההסרה שקיבלתם מהתמיכה (6 ספרות):');
+      if code = '' then begin Result := False; exit; end;
+    end;
+    tries := tries + 1;
+  end;
+end;
+
+function InitializeSetup(): Boolean;
+begin
+  Result := True;
+  { a manual reinstall over a protected PC needs the same permission; the agent's own update runs as SYSTEM }
+  if not IsSystemAccount() then
+    Result := PassGate(ExpandConstant('{autopf}\MiroDesk\MiroDesk.exe'), 'upgrade', 'התקנה מחדש', False);
+end;
+
+function InitializeUninstall(): Boolean;
+begin
+  Result := PassGate(ExpandConstant('{app}\MiroDesk.exe'), 'uninstall', 'הסרה', True);
+  if not Result and not UninstallSilent() then MsgBox('ההסרה בוטלה. לקבלת קוד הסרה פנו לתמיכה.', mbInformation, MB_OK);
+end;
 
 function IsValidCode(s: string): Boolean;
 var i: Integer; c: Char;
@@ -102,16 +175,24 @@ end;
 
 procedure InitializeWizard();
 begin
+  WasInstalled := HasExistingConfig();
   Code := Trim(ExpandConstant('{param:CODE|}'));
   if not IsValidCode(Code) then Code := CodeFromFileName();
   CodePage := CreateInputQueryPage(wpWelcome, 'קוד התקנה', 'לא זוהה קוד התקנה בשם הקובץ',
     'הזינו את קוד ההתקנה שמופיע בדף ההורדה (20 תווים, מתחיל באות M):');
   CodePage.Add('קוד:', False);
+  { how the PC appears in the console – Hebrew welcome, e.g. "מחשב קבלה – דנה" }
+  PcName := Trim(ExpandConstant('{param:NAME|}'));
+  NamePage := CreateInputQueryPage(CodePage.ID, 'שם המחשב', 'איך המחשב יופיע במרכז הבקרה',
+    'הקלידו שם ברור למחשב (אפשר בעברית), למשל: "קבלה – דנה" או "מחשב מנהל". אפשר לשנות אותו בהמשך מהקונסול.');
+  NamePage.Add('שם המחשב:', False);
+  if PcName <> '' then NamePage.Values[0] := PcName else NamePage.Values[0] := GetComputerNameString();
 end;
 
 function ShouldSkipPage(PageID: Integer): Boolean;
 begin
-  Result := (PageID = CodePage.ID) and ((Code <> '') or HasExistingConfig());
+  Result := ((PageID = CodePage.ID) and ((Code <> '') or HasExistingConfig()))
+         or ((PageID = NamePage.ID) and WasInstalled and (PcName = ''));
 end;
 
 function NextButtonClick(CurPageID: Integer): Boolean;
@@ -134,7 +215,7 @@ begin
 end;
 
 procedure CurStepChanged(CurStep: TSetupStep);
-var rc: Integer; exe, host: string;
+var rc: Integer; exe, host: string; lines: TArrayOfString;
 begin
   if CurStep = ssInstall then begin
     Sc('stop MiroDesk');
@@ -145,6 +226,13 @@ begin
     exe := ExpandConstant('{app}\MiroDesk.exe');
     if Code <> '' then
       Exec(exe, '--configure ' + Code + ' {#ServerUrl}', '', SW_HIDE, ewWaitUntilTerminated, rc);
+    { the typed name goes through a UTF-8 file, so Hebrew survives the command line }
+    if (PcName = '') and (not WizardSilent()) and (not WasInstalled) then PcName := Trim(NamePage.Values[0]);
+    if (PcName <> '') and (not IsSystemAccount()) then begin
+      SetArrayLength(lines, 1); lines[0] := PcName;
+      SaveStringsToUTF8File(ExpandConstant('{commonappdata}\MiroDesk\label.txt'), lines, False);
+      Exec(exe, '--label-file "' + ExpandConstant('{commonappdata}\MiroDesk\label.txt') + '"', '', SW_HIDE, ewWaitUntilTerminated, rc);
+    end;
     // embedded remote-control host runs as its own service (RustDesk's standard service mode)
     host := ExpandConstant('{app}\host\MiroDeskHost.exe');
     if FileExists(host) then

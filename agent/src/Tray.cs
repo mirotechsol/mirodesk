@@ -16,15 +16,18 @@ namespace MiroDesk
         readonly Timer timer;
         readonly List<WatermarkWindow> windows = new List<WatermarkWindow>();
         string wmKey = "";
-        readonly ToolStripMenuItem statusItem, idItem;
+        readonly ToolStripMenuItem statusItem, idItem, netItem;
+        string lastLock = "off";
 
         public TrayContext()
         {
             statusItem = new ToolStripMenuItem("…") { Enabled = false };
             idItem = new ToolStripMenuItem("") { Enabled = false };
+            netItem = new ToolStripMenuItem("") { Enabled = false, Visible = false };
             var menu = new ContextMenuStrip { RightToLeft = RightToLeft.Yes };
             menu.Items.Add(statusItem);
             menu.Items.Add(idItem);
+            menu.Items.Add(netItem);
             menu.Items.Add(new ToolStripSeparator());
             menu.Items.Add("העתקת מזהה התמיכה", null, (s, e) => { var id = AgentState.Load().RdId; if (!string.IsNullOrEmpty(id)) Clipboard.SetText(id); });
             menu.Items.Add("פתיחת חלון התמיכה", null, (s, e) => { var exe = RustDeskHost.Exe; if (exe != null) Process.Start(exe); });
@@ -46,6 +49,17 @@ namespace MiroDesk
                 var text = st.Revoked ? "המחשב הוסר מהניהול" : ok ? "מחובר לתמיכה" : "לא מחובר" + (string.IsNullOrEmpty(st.Error) ? "" : " – " + st.Error);
                 statusItem.Text = text;
                 idItem.Text = string.IsNullOrEmpty(st.RdId) ? "מזהה תמיכה: —" : "מזהה תמיכה: " + st.RdId;
+                // content filter / internet lock, as set from the console
+                var lk = st.Lock ?? "off";
+                var net = lk == "full" ? "האינטרנט נעול על ידי מרכז הבקרה" : lk == "allow" ? "גלישה לאתרים מאושרים בלבד" :
+                    st.Filter == "family" ? "סינון תוכן: משפחתי" : st.Filter == "strict" ? "סינון תוכן: מחמיר" : st.Filter == "security" ? "סינון: אבטחה" : st.Filter == "custom" ? "חסימת אתרים פעילה" : "";
+                netItem.Text = net; netItem.Visible = net != "";
+                if (lk != lastLock)
+                {
+                    if (lk != "off") icon.ShowBalloonTip(6000, "MiroDesk", lk == "full" ? "הגישה לאינטרנט נחסמה על ידי מרכז הבקרה." : "אפשר לגלוש רק לאתרים שאושרו על ידי מרכז הבקרה.", ToolTipIcon.Info);
+                    else if (lastLock != "off") icon.ShowBalloonTip(5000, "MiroDesk", "הגישה לאינטרנט שוחררה.", ToolTipIcon.Info);
+                    lastLock = lk;
+                }
                 icon.Text = ("MiroDesk · " + text).Substring(0, Math.Min(63, ("MiroDesk · " + text).Length));
                 ApplyWatermark(st.Revoked ? null : WatermarkConfig.Load(), st);
                 ShowMessages();

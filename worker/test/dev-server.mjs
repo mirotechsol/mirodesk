@@ -38,11 +38,14 @@ for (const [name, count] of customers) {
     k++;
     const guid = `0f8fad5b-d9cb-469f-a165-${String(k).padStart(12, '0')}`;
     const host = ['RECEPTION', 'MANAGER', 'ACCOUNTING', 'LAPTOP', 'SERVER', 'CLINIC'][i % 6] + '-' + String(k).padStart(2, '0');
-    const en = await call('POST', '/api/agent/enroll', { code, guid, hostname: host });
+    const HE = ['קבלה – דנה', 'מחשב מנהל', 'הנהלת חשבונות', 'לפטופ יוסי', 'שרת', 'חדר טיפולים'];
+    const en = await call('POST', '/api/agent/enroll', { code, guid, hostname: host, label: k <= 6 ? HE[i % 6] : '' });
     const AH = { authorization: 'Bearer ' + en.j.token, 'x-device': guid };
     const low = k === 3, smart = k === 8;
     await call('POST', '/api/agent/report', {
-      version: '1.0.0',
+      version: k % 5 ? '1.1.0' : '1.0.0',
+      policy_status: k <= 6 ? { filter: 'family', lock: k === 2 ? 'full' : 'off', dns: true, firewall: true, protected: true, browsers: true } : { filter: 'off', lock: 'off', protected: true },
+      blocked: k === 1 ? { 'www.tiktok.com': 41, 'www.facebook.com': 23, 'm.facebook.com': 9, 'www.instagram.com': 3, 'www.bet365.com': 2 } : undefined,
       system: { hostname: host, os: k % 4 ? 'Microsoft Windows 11 Pro' : 'Microsoft Windows 10 Pro', os_build: '22631', user: 'OFFICE\\user' + k, domain: 'OFFICE', manufacturer: ['Dell Inc.', 'HP', 'Lenovo'][k % 3], model: ['OptiPlex 7090', 'EliteDesk 800 G6', 'ThinkPad T14'][k % 3], serial: 'SN' + (1000 + k), cpu: 'Intel(R) Core(TM) i5-10500 CPU @ 3.10GHz', ram_gb: [8, 16, 32][k % 3], disk_total_gb: 476, disk_free_gb: low ? 11 : 120 + k * 7, local_ip: '192.168.1.' + (20 + k), mac: '00:1A:2B:3C:4D:' + String(k).padStart(2, '0'), boot_ts: T - (k % 9) * 86400 },
       metrics: { cpu: 5 + ((k * 13) % 70), ram: 40 + ((k * 7) % 55) },
       volumes: [{ letter: 'C:', label: 'Windows', size_gb: 476, free_gb: low ? 11 : 120 + k * 7 }],
@@ -64,6 +67,9 @@ for (const [name, count] of customers) {
   }
 }
 db.prepare('UPDATE devices SET last_seen=? WHERE id IN (6,11)').run(T - 5 * 3600);
+await call('PUT', '/api/customers/1/policy', { filter: 'family', cats: ['social', 'gambling'], block: 'tiktok.com\nnetflix.com', allow: 'gov.il\nmisim.gov.il\noffice.com', lock: 'off', protect: true }, { cookie: ck });
+await call('PUT', '/api/devices/2/policy', { policy: { lock: 'full' } }, { cookie: ck });
+db.prepare(`INSERT OR REPLACE INTO settings(key,value) VALUES('latest_version','1.1.0'),('latest_checked',?),('installer_url','https://github.com/mirotechsol/mirodesk/releases/latest/download/MiroDesk_Setup.exe')`).run(String(T + 999999));
 
 http.createServer(async (req, res) => {
   const chunks = [];

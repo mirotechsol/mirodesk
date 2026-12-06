@@ -6,6 +6,7 @@ const $$ = (s, el = document) => [...el.querySelectorAll(s)];
 const esc = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[c]);
 const fmt = (n, d = 0) => (n === null || n === undefined || n === '' ? '—' : Number(n).toLocaleString('he-IL', { maximumFractionDigits: d }));
 const DAY = 86400;
+const verGt = (a, b) => { const x = String(a || '').split('.').map(Number), y = String(b || '').split('.').map(Number); for (let i = 0; i < 3; i++) { if ((x[i] || 0) !== (y[i] || 0)) return (x[i] || 0) > (y[i] || 0); } return false; };
 const nowS = () => Math.floor(Date.now() / 1000);
 const dt = (t) => (t ? new Date(t * 1000).toLocaleString('he-IL', { day: '2-digit', month: '2-digit', year: '2-digit', hour: '2-digit', minute: '2-digit' }) : '—');
 const ago = (t) => {
@@ -215,7 +216,7 @@ function devicesTable(list, withCustomer = true) {
   if (!list.length) return '<div class="empty">אין עדיין מחשבים. שלחו ללקוח את קישור ההתקנה מכרטיס הלקוח.</div>';
   return `<div class="tw"><table><thead><tr><th></th><th>מחשב</th>${withCustomer ? '<th>לקוח</th>' : ''}<th>משתמש</th><th class="hide-md">מערכת הפעלה</th><th>מעבד</th><th>זיכרון</th><th>דיסק</th><th>RustDesk ID</th><th>דיווח אחרון</th><th></th></tr></thead><tbody>
     ${list.map((d) => `<tr class="click ctxable" data-dev="${d.id}">
-      <td>${onlineDot(d)}</td><td><b>${devName(d)}</b>${d.label && d.hostname ? `<div class="small muted ltr">${esc(d.hostname)}</div>` : ''}</td>
+      <td>${onlineDot(d)}</td><td><b>${devName(d)}</b>${d.pol_status && d.pol_status.lock && d.pol_status.lock !== 'off' ? ` <span class="tag warning" title="${esc(LOCK_HE[d.pol_status.lock])}">${I('lock', 11)}</span>` : ''}${d.label && d.hostname ? `<div class="small muted ltr">${esc(d.hostname)}</div>` : ''}</td>
       ${withCustomer ? `<td>${esc(d.customer)}</td>` : ''}
       <td class="small">${esc(d.logged_user || '—')}</td><td class="small hide-md">${esc((d.os || '—').replace('Microsoft ', ''))}</td>
       <td>${mbar(d.cpu_pct)}</td><td>${mbar(d.ram_pct)}</td><td>${diskBar(d)}</td>
@@ -243,6 +244,11 @@ function deviceMenu(dev, x, y, reload) {
     <button data-a="message">${I('msg')} שליחת הודעה למשתמש</button>
     <button data-a="rename">${I('edit')} שינוי שם תצוגה</button>
     <button data-a="copy">${I('copy')} העתקת RustDesk ID</button>
+    <hr>
+    ${(dev.override && dev.override.lock ? dev.override.lock : dev.pol_status && dev.pol_status.lock) === 'full' ? `<button data-a="unlocknet">${I('lock')} שחרור האינטרנט</button>` : `<button data-a="locknet">${I('lock')} נעילת אינטרנט</button>`}
+    <button data-a="policy">${I('edit')} סינון והגנה…</button>
+    <button data-a="update">${I('refresh')} עדכון גרסת הסוכן</button>
+    ${admin ? `<button data-a="ucode">${I('lock')} קוד הסרה חד-פעמי</button>` : ''}
     ${admin ? `<hr><button class="bad" data-a="remove">${I('trash')} הסרת המחשב</button>` : ''}`;
   document.body.appendChild(m);
   const r = m.getBoundingClientRect();
@@ -260,6 +266,14 @@ async function deviceAction(a, dev, reload) {
   if (a === 'remote') return remoteControl(dev.id);
   if (a === 'open') return go(`/devices/${dev.id}`);
   if (a === 'refresh') { await api(`/api/devices/${dev.id}/refresh`, { method: 'POST' }); return toast('המלאי יתעדכן בדיווח הבא של המחשב'); }
+  if (a === 'policy') return go(`/devices/${dev.id}?t=pol`);
+  if (a === 'ucode') return uninstallCodeBox(dev);
+  if (a === 'update') { await api(`/api/devices/${dev.id}/update`, { method: 'POST' }); return toast('המחשב יתעדכן לגרסה האחרונה בדיווח הבא'); }
+  if (a === 'locknet') {
+    if (!(await confirmBox(`לנעול את האינטרנט ב-${dev.label || dev.hostname}? רק התמיכה והרשת המקומית יעבדו.`, 'נעילה'))) return;
+    await api(`/api/devices/${dev.id}/policy`, { method: 'PUT', body: { policy: { lock: 'full' } } }); toast('האינטרנט יינעל בדיווח הבא של המחשב'); return reload && reload();
+  }
+  if (a === 'unlocknet') { await api(`/api/devices/${dev.id}/policy`, { method: 'PUT', body: { policy: { lock: 'off' } } }); toast('האינטרנט ישוחרר בדיווח הבא של המחשב'); return reload && reload(); }
   if (a === 'copy') return dev.rd_id ? copy(dev.rd_id, 'המזהה הועתק') : toast('אין עדיין מזהה RustDesk', true);
   if (a === 'message') {
     return modal(`הודעה ל-${dev.label || dev.hostname}`, '<div class="f"><label>תוכן ההודעה (תופיע כחלון במחשב)</label><input name="text" maxlength="400"></div>', async (bg) => {
@@ -287,6 +301,74 @@ function bindDevices(root, list, reload) {
       go(`/devices/${d.id}`);
     });
   });
+}
+
+// ---------- policy: content filter, internet lock, uninstall protection ----------
+const FILTER_HE = { off: 'ללא סינון', security: 'אבטחה', family: 'משפחתי', strict: 'מחמיר' };
+const FILTER_DESC = {
+  off: 'אין סינון תוכן (חסימת אתרים ונעילה עדיין עובדות).',
+  security: 'חוסם אתרים זדוניים, פישינג ונוזקות.',
+  family: 'אבטחה + תוכן למבוגרים. חיפוש בטוח בגוגל, בינג ויוטיוב.',
+  strict: 'משפחתי + פרוקסי ו-VPN, תוכן מעורב, גלישה בסתר חסומה, יוטיוב מוגבל.',
+};
+const LOCK_HE = { off: 'פתוח', allow: 'רק אתרים מאושרים', full: 'נעילה מלאה' };
+const LOCK_DESC = { off: 'גלישה רגילה, לפי הסינון והחסימות.', allow: 'אפשר לגלוש רק לאתרים שברשימת "מותרים תמיד". כל השאר חסום.', full: 'אין אינטרנט בכלל. רק התמיכה, השליטה מרחוק והרשת המקומית.' };
+const CAT_HE = { social: 'רשתות חברתיות', video: 'וידאו וסטרימינג', games: 'משחקים', gambling: 'הימורים', dating: 'היכרויות' };
+const lines = (a) => (a || []).join('\n');
+function policySummary(p) {
+  const parts = [`<span class="tag ${p.filter === 'off' ? '' : 'blue'}">סינון: ${FILTER_HE[p.filter]}</span>`];
+  if (p.lock !== 'off') parts.push(`<span class="tag warning">${I('lock', 12)} ${LOCK_HE[p.lock]}</span>`);
+  if (p.cats.length) parts.push(`<span class="tag">${p.cats.map((c) => CAT_HE[c]).join(' · ')}</span>`);
+  if (p.block.length) parts.push(`<span class="tag">${p.block.length} אתרים חסומים</span>`);
+  if (p.allow.length) parts.push(`<span class="tag ok">${p.allow.length} מותרים</span>`);
+  if (p.safesearch && p.filter !== 'family' && p.filter !== 'strict') parts.push('<span class="tag">חיפוש בטוח</span>');
+  parts.push(p.protect ? '<span class="tag ok">מוגן מהסרה</span>' : '<span class="tag">ללא הגנה מהסרה</span>');
+  return parts.join(' ');
+}
+function policyForm(p, cats) {
+  const admin = ME.user.role === 'admin';
+  return `<div class="pol">
+    <div class="sup-h">סינון תוכן</div>
+    <div class="opts">${Object.keys(FILTER_HE).map((k) => `<label class="opt ${p.filter === k ? 'on' : ''}"><input type="radio" name="filter" value="${k}" ${p.filter === k ? 'checked' : ''}><b>${FILTER_HE[k]}</b><span>${FILTER_DESC[k]}</span></label>`).join('')}</div>
+    <label class="chk" style="margin-top:8px"><input type="checkbox" name="safesearch" ${p.safesearch ? 'checked' : ''}> לאכוף חיפוש בטוח (גוגל, בינג, יוטיוב, DuckDuckGo) גם בלי סינון משפחתי</label>
+    <div class="sup-h">חסימת קטגוריות</div>
+    <div class="cats">${cats.map((c) => `<label class="chk"><input type="checkbox" name="cat_${c}" ${p.cats.includes(c) ? 'checked' : ''}> ${CAT_HE[c] || c}</label>`).join('')}</div>
+    <div class="row"><div class="f"><label>אתרים חסומים (שורה לכל אתר, כולל תת-דומיינים)</label><textarea name="block" rows="5" dir="ltr" placeholder="facebook.com&#10;tiktok.com">${esc(lines(p.block))}</textarea></div>
+    <div class="f"><label>מותרים תמיד (גוברים על החסימות)</label><textarea name="allow" rows="5" dir="ltr" placeholder="gov.il&#10;office.com">${esc(lines(p.allow))}</textarea></div></div>
+    <div class="sup-h">נעילת אינטרנט</div>
+    <div class="opts">${Object.keys(LOCK_HE).map((k) => `<label class="opt ${p.lock === k ? 'on' : ''} ${k === 'full' ? 'bad' : ''}"><input type="radio" name="lock" value="${k}" ${p.lock === k ? 'checked' : ''}><b>${LOCK_HE[k]}</b><span>${LOCK_DESC[k]}</span></label>`).join('')}</div>
+    <div class="sup-h">הגנה מהסרה</div>
+    <label class="chk"><input type="checkbox" name="protect" ${p.protect ? 'checked' : ''} ${admin ? '' : 'disabled'}> הסרת התוכנה (וגם עצירת השירות) מחייבת קוד חד-פעמי מהקונסול</label>
+    ${admin ? '' : '<p class="small muted">רק מנהל יכול לבטל את ההגנה.</p>'}
+  </div>`;
+}
+function bindPolicyForm(root) {
+  $$('.opt input', root).forEach((i) => (i.onchange = () => $$(`.opt input[name="${i.name}"]`, root).forEach((x) => x.closest('.opt').classList.toggle('on', x.checked))));
+}
+function readPolicy(root, cats) {
+  const f = form(root);
+  return { filter: $('input[name="filter"]:checked', root)?.value || 'off', lock: $('input[name="lock"]:checked', root)?.value || 'off',
+    safesearch: !!f.safesearch, cats: cats.filter((c) => f['cat_' + c]), block: f.block, allow: f.allow, protect: $('input[name="protect"]', root).checked };
+}
+function policyModal(title, p, cats, save) {
+  const m = modal(title, policyForm(p, cats), async (bg) => { await save(readPolicy(bg, cats)); toast('נשמר. המחשבים יקבלו את השינוי בדיווח הבא (עד 5 דקות).'); });
+  bindPolicyForm(m);
+  $('.modal', m).classList.add('wide');
+}
+function polStatusLine(ps) {
+  if (!ps) return '<span class="muted">המחשב עוד לא דיווח על מצב הסינון (גרסת סוכן 1.1 ומעלה).</span>';
+  const bits = [];
+  bits.push(ps.filter && ps.filter !== 'off' ? `<span class="tag blue">סינון פעיל${FILTER_HE[ps.filter] ? ' · ' + FILTER_HE[ps.filter] : ''}</span>` : '<span class="tag">ללא סינון</span>');
+  if (ps.lock && ps.lock !== 'off') bits.push(`<span class="tag warning">${I('lock', 12)} ${LOCK_HE[ps.lock]}</span>`);
+  bits.push(ps.protected ? '<span class="tag ok">מוגן מהסרה</span>' : '<span class="tag">לא מוגן</span>');
+  if (ps.error) bits.push(`<span class="tag critical" title="${esc(ps.error)}">שגיאה: ${esc(ps.error.slice(0, 60))}</span>`);
+  return bits.join(' ') + ` <span class="small muted">· ${ago(ps.ts)}</span>`;
+}
+async function uninstallCodeBox(d) {
+  const r = await api(`/api/devices/${d.id}/uninstall-code`, { method: 'POST' });
+  modal('קוד הסרה חד-פעמי', `<div class="rd"><div class="muted" style="text-align:center">קוד להסרת MiroDesk מ-${devName(d)}</div>
+    <div class="id">${esc(r.code.replace(/(\d{3})(\d{3})/, '$1 $2'))}</div>
+    <p class="small muted" style="text-align:center">תקף עד ${new Date(r.valid_until * 1000).toLocaleTimeString('he-IL', { hour: '2-digit', minute: '2-digit' })}. המשתמש מקליד אותו כשההסרה מבקשת קוד. הבקשה נרשמת ביומן הפעולות.</p></div>`, null, 'סגירה');
 }
 
 // ---------- remote control ----------
@@ -385,7 +467,7 @@ on(/^\/customers$/, async (m, q, main) => {
 
 on(/^\/customers\/(\d+)$/, async (m, q, main) => {
   const load = async () => {
-    const { customer: c, devices, alerts } = await api(`/api/customers/${m[1]}`);
+    const { customer: c, devices, alerts, cats } = await api(`/api/customers/${m[1]}`);
     const waText = encodeURIComponent(`שלום ${c.contact || ''},\nלהתקנת תוכנת התמיכה והניהול של ${ME.brand.company || 'Mirotech'} במחשב:\n${c.install_url}`);
     main.innerHTML = top(esc(c.name), `<button class="btn sec" id="edit">${I('edit')} עריכה</button>${ME.user.role === 'admin' ? `<button class="btn bad" id="del">${I('trash')}</button>` : ''}`) + `
       <div class="card"><h2>${I('link')} קישור התקנה למחשבי הלקוח</h2>
@@ -396,6 +478,10 @@ on(/^\/customers\/(\d+)$/, async (m, q, main) => {
         <a class="btn sec" href="mailto:${esc(c.email || '')}?subject=${encodeURIComponent('התקנת תוכנת תמיכה')}&body=${waText}">${I('mail')} מייל</a>
         ${ME.user.role === 'admin' ? `<button class="btn sec" id="nc" title="הקישור הישן יפסיק לעבוד">${I('refresh')} קישור חדש</button>` : ''}</div></div>
         <p class="small muted" style="margin:10px 0 0">אפשר להתקין את אותו קישור על כמה מחשבים שרוצים – כל מחשב נרשם בנפרד. הקובץ כולל גם את רכיב השליטה מרחוק.</p></div>
+      <div class="card"><h2>${I('lock')} סינון, נעילת אינטרנט והגנה מהסרה</h2>
+        <div class="btns" style="justify-content:space-between;align-items:center;flex-wrap:wrap;gap:10px"><div>${policySummary(c.policy)}</div>
+        <button class="btn sec" id="pol">${I('edit')} עריכת מדיניות</button></div>
+        <p class="small muted" style="margin:10px 0 0">חל על כל מחשבי הלקוח. אפשר לשנות מחשב בודד מעמוד המחשב (לשונית "סינון והגנה") או בקליק ימני.</p></div>
       <div class="card"><h2>${I('devices')} מחשבים (${devices.length})</h2><div id="dv">${devicesTable(devices, false)}</div></div>
       <div class="card"><h2>${I('alerts')} התראות פתוחות</h2>${alertsTable(alerts, false)}</div>
       <div class="card"><h2>פרטים וסימן מים</h2><div class="specs">
@@ -404,6 +490,7 @@ on(/^\/customers\/(\d+)$/, async (m, q, main) => {
         <div><span>סימן מים</span><b>${c.wm_enabled ? `פעיל · ${POS_HE[c.wm_position]} · ${c.wm_opacity}%` : 'כבוי'}</b></div><div><span>שורה נוספת</span><b>${esc(c.wm_text || '—')}</b></div>
       </div></div>`;
     $('#cp').onclick = () => copy(c.install_url, 'הקישור הועתק');
+    $('#pol').onclick = () => policyModal(`מדיניות – ${c.name}`, c.policy, cats, async (p) => { await api(`/api/customers/${c.id}/policy`, { method: 'PUT', body: p }); load(); });
     bindDevices($('#dv'), devices, load);
     bindAlerts(main, load);
     $('#edit').onclick = () => modal('עריכת לקוח', customerForm(c), async (bg) => { await api(`/api/customers/${c.id}`, { method: 'PUT', body: form(bg) }); load(); });
@@ -453,7 +540,8 @@ on(/^\/devices\/(\d+)$/, async (m, q, main) => {
     const r = await api(`/api/devices/${m[1]}`);
     const d = r.device;
     const up = d.boot_ts ? Math.round((nowS() - d.boot_ts) / DAY) : null;
-    const tabs = [['hw', 'חומרה'], ['sw', `תוכנות (${r.software.length})`], ['log', 'שינויים'], ['alerts', 'התראות'], ['remote', 'חיבורים מרחוק']];
+    const tabs = [['hw', 'חומרה'], ['sw', `תוכנות (${r.software.length})`], ['log', 'שינויים'], ['pol', 'סינון והגנה'], ['alerts', 'התראות'], ['remote', 'חיבורים מרחוק']];
+    const outdated = r.latest_version && d.agent_version && verGt(r.latest_version, d.agent_version);
     main.innerHTML = top(`${onlineDot(d)} ${devName(d)}`, `<button class="btn" id="rc">${I('remote')} שליטה מרחוק</button><button class="btn sec" id="more">⋮ פעולות</button>`) + `
       <p class="muted" style="margin:-8px 0 8px"><a href="#/customers/${d.customer_id}">${esc(d.customer)}</a> · ${d.online ? 'מחובר עכשיו' : 'דיווח אחרון ' + ago(d.last_seen)}</p>
       <div class="grid g4" style="margin-bottom:8px">
@@ -468,7 +556,7 @@ on(/^\/devices\/(\d+)$/, async (m, q, main) => {
         <div><span>יצרן ודגם</span><b>${esc([d.manufacturer, d.model].filter(Boolean).join(' ') || '—')}</b></div><div><span>מספר סידורי</span><b>${esc(d.serial || '—')}</b></div>
         <div><span>IP פנימי</span><b>${esc(d.local_ip || '—')}</b></div><div><span>IP חיצוני</span><b>${esc(d.public_ip || '—')}</b></div>
         <div><span>MAC</span><b>${esc(d.mac || '—')}</b></div><div><span>RustDesk ID</span><b>${esc(d.rd_id || '—')}</b></div>
-        <div><span>גרסת סוכן</span><b>${esc(d.agent_version || '—')}</b></div><div><span>נרשם במערכת</span><b>${dt(d.created_at)}</b></div>
+        <div><span>גרסת סוכן</span><b>${esc(d.agent_version || '—')}${outdated ? ` <span class="tag warning">זמינה ${esc(r.latest_version)}</span> <a href="#" id="upd" class="small">עדכון עכשיו</a>` : ''}</b></div><div><span>נרשם במערכת</span><b>${dt(d.created_at)}</b></div>
       </div></div>
       <div class="card"><h2>מעבד וזיכרון – 24 שעות</h2>${lineChart(r.metrics, ['cpu', 'ram'])}</div>
       <div class="tabs">${tabs.map(([k, v]) => `<a href="#/devices/${d.id}?t=${k}" class="${k === tab ? 'on' : ''}">${v}</a>`).join('')}</div>
@@ -485,9 +573,37 @@ on(/^\/devices\/(\d+)$/, async (m, q, main) => {
       $('#sws').oninput = draw; draw();
     }
     if (tab === 'log') T.innerHTML = r.swlog.length ? `<div class="tw"><table><thead><tr><th>מתי</th><th>שינוי</th><th>תוכנה</th><th>גרסה</th></tr></thead><tbody>${r.swlog.map((x) => `<tr><td class="muted">${dt(x.ts)}</td><td><span class="tag ${x.change === 'added' ? 'blue' : x.change === 'removed' ? 'warning' : ''}">${SW_HE[x.change]}</span></td><td dir="auto">${esc(x.name)}</td><td class="num">${esc(x.version || '')}</td></tr>`).join('')}</tbody></table></div>` : '<div class="empty">לא נרשמו שינויים בתוכנות מאז ההתקנה</div>';
+    if (tab === 'pol') {
+      const admin = ME.user.role === 'admin';
+      const unlocked = d.unlock_until && d.unlock_until > nowS();
+      T.innerHTML = `<div class="specs" style="margin-bottom:14px">
+          <div><span>מדיניות</span><b>${d.override ? 'מותאמת למחשב הזה' : 'לפי הלקוח'}</b></div><div><span>מצב בפועל במחשב</span><b>${polStatusLine(d.pol_status)}</b></div></div>
+        <div style="margin-bottom:14px">${policySummary(r.policy)}</div>
+        <div class="btns" style="flex-wrap:wrap;gap:8px">
+          <button class="btn sec" id="pedit">${I('edit')} התאמה למחשב הזה</button>
+          ${d.override ? `<button class="btn sec" id="pinh">${I('refresh')} חזרה למדיניות הלקוח</button>` : ''}
+          ${r.policy.lock === 'full' ? `<button class="btn" id="punlock">${I('lock')} שחרור האינטרנט</button>` : `<button class="btn bad" id="plock">${I('lock')} נעילת אינטרנט מלאה</button>`}
+        </div>
+        <div class="sup-h">הסרת התוכנה</div>
+        ${r.policy.protect ? `<p class="small" style="margin:0 0 10px">${unlocked ? `<span class="tag warning">ההסרה מותרת עד ${dt(d.unlock_until)}</span>` : 'המחשב מוגן: הסרה או עצירה של השירות מחייבות קוד חד-פעמי.'}</p>
+          ${admin ? `<div class="btns" style="gap:8px"><button class="btn sec" id="ucode">${I('lock')} קוד הסרה חד-פעמי</button>
+            ${unlocked ? '<button class="btn sec" id="urelock">ביטול ההיתר</button>' : '<button class="btn sec" id="uallow">היתר הסרה לשעה בלי קוד</button>'}</div>` : '<p class="small muted">קוד הסרה מוצג למנהלים בלבד.</p>'}`
+          : '<p class="small muted">ההגנה מהסרה כבויה במדיניות. כל מנהל מקומי יכול להסיר את התוכנה.</p>'}
+        <div class="sup-h">אתרים שנחסמו – 7 ימים אחרונים</div>
+        ${r.blocks.length ? `<div class="tw"><table><thead><tr><th>אתר</th><th>ניסיונות</th><th>לאחרונה</th></tr></thead><tbody>${r.blocks.map((b) => `<tr><td dir="ltr" style="text-align:right">${esc(b.domain)}</td><td class="num">${fmt(b.n)}</td><td class="small muted">${new Date(b.last_day * DAY * 1000).toLocaleDateString('he-IL')}</td></tr>`).join('')}</tbody></table></div>` : '<div class="empty">לא נחסמו אתרים בשבוע האחרון</div>'}`;
+      const setPol = async (body) => { await api(`/api/devices/${d.id}/policy`, { method: 'PUT', body }); toast('נשמר. המחשב יקבל את השינוי בדיווח הבא.'); load(); };
+      $('#pedit').onclick = () => policyModal(`מדיניות – ${d.label || d.hostname}`, r.policy, r.cats, (p) => setPol({ policy: p }));
+      if ($('#pinh')) $('#pinh').onclick = () => setPol({ inherit: true });
+      if ($('#plock')) $('#plock').onclick = async () => { if (await confirmBox(`לנעול את האינטרנט ב-${d.label || d.hostname}? רק התמיכה והרשת המקומית יעבדו.`, 'נעילה')) setPol({ policy: { lock: 'full' } }); };
+      if ($('#punlock')) $('#punlock').onclick = () => setPol({ policy: { lock: r.customer_policy.lock === 'full' ? 'off' : r.customer_policy.lock } });
+      if ($('#ucode')) $('#ucode').onclick = () => uninstallCodeBox(d).catch(fail);
+      if ($('#uallow')) $('#uallow').onclick = async () => { if (await confirmBox('לאפשר הסרה של התוכנה במחשב הזה בשעה הקרובה, בלי קוד?')) { await api(`/api/devices/${d.id}/unlock`, { method: 'POST', body: { minutes: 60 } }); load(); } };
+      if ($('#urelock')) $('#urelock').onclick = async () => { await api(`/api/devices/${d.id}/unlock`, { method: 'POST', body: { minutes: 0 } }); load(); };
+    }
     if (tab === 'alerts') { T.innerHTML = alertsTable(r.alerts.map((a) => ({ ...a, hostname: d.hostname, label: d.label })), false); bindAlerts(T, load); }
     if (tab === 'remote') T.innerHTML = r.sessions.length ? `<div class="tw"><table><thead><tr><th>מתי</th><th>טכנאי</th><th>IP</th></tr></thead><tbody>${r.sessions.map((x) => `<tr><td>${dt(x.started_at)}</td><td>${esc(x.name || x.email)}</td><td class="num">${esc(x.ip || '')}</td></tr>`).join('')}</tbody></table></div>` : '<div class="empty">עדיין לא היו חיבורים מרחוק למחשב הזה</div>';
     $('#rc').onclick = () => remoteControl(d.id).catch(fail);
+    if ($('#upd')) $('#upd').onclick = (e) => { e.preventDefault(); deviceAction('update', d, load).catch(fail); };
     $('#more').onclick = (e) => { e.stopPropagation(); const b = e.currentTarget.getBoundingClientRect(); deviceMenu(d, b.left, b.bottom + 4, load); };
   };
   await load();
@@ -530,7 +646,9 @@ on(/^\/team$/, async (m, q, main) => {
 
 // ---------- audit ----------
 const AUDIT_HE = { login: 'כניסה', login_failed: 'כניסה נכשלה', remote_control: 'שליטה מרחוק', customer_created: 'לקוח נוצר', customer_updated: 'לקוח עודכן', customer_deleted: 'לקוח נמחק',
-  device_removed: 'מחשב הוסר', install_link_reset: 'קישור התקנה חדש', settings_saved: 'הגדרות נשמרו', user_created: 'משתמש נוצר', password_changed: 'סיסמה הוחלפה', '2fa_enabled': 'אימות דו-שלבי הופעל', message_sent: 'הודעה נשלחה' };
+  device_removed: 'מחשב הוסר', install_link_reset: 'קישור התקנה חדש', settings_saved: 'הגדרות נשמרו', user_created: 'משתמש נוצר', password_changed: 'סיסמה הוחלפה', '2fa_enabled': 'אימות דו-שלבי הופעל', message_sent: 'הודעה נשלחה',
+  policy_customer: 'מדיניות לקוח עודכנה', policy_device: 'מדיניות מחשב עודכנה', uninstall_code: 'הוצג קוד הסרה', uninstall_unlocked: 'הותרה הסרה', uninstall_relocked: 'בוטל היתר הסרה',
+  agent_uninstalled: 'הסוכן הוסר ממחשב', update_all: 'עדכון גרסה לכל המחשבים' };
 on(/^\/audit$/, async (m, q, main) => {
   const { rows } = await api('/api/audit');
   main.innerHTML = top('יומן פעולות') + `<div class="card"><div class="tw"><table><thead><tr><th>מתי</th><th>משתמש</th><th>פעולה</th><th>יעד</th><th>IP</th></tr></thead><tbody>
@@ -545,7 +663,7 @@ function wmPreview(s, c = {}) {
     <div><b>${esc(s.wm_company || '')}</b><br>מחשב: DESKTOP-ABC123${s.wm_phone ? `<br>תמיכה: ${esc(s.wm_phone)}` : ''}${c.wm_text ? `<br>${esc(c.wm_text)}` : ''}</div></div><div class="task"></div></div>`;
 }
 on(/^\/settings$/, async (m, q, main) => {
-  const { settings: s } = await api('/api/settings');
+  const { settings: s, update: U } = await api('/api/settings');
   const admin = ME.user.role === 'admin';
   const dis = admin ? '' : 'disabled';
   main.innerHTML = top('הגדרות') + `
@@ -569,6 +687,13 @@ on(/^\/settings$/, async (m, q, main) => {
       <div class="f"><label>קישור לקובץ ההתקנה (GitHub Release) – אם אין R2</label><input name="installer_url" value="${esc(s.installer_url)}" dir="ltr" placeholder="https://github.com/…/releases/latest/download/MiroDesk_Setup.exe" ${dis}></div>
       ${admin ? '<button class="btn" id="save">שמירה</button>' : ''}
     </div>
+    <div class="card"><h2>${I('refresh')} עדכוני גרסה לסוכן</h2>
+      <div class="specs" style="margin-bottom:12px"><div><span>הגרסה האחרונה</span><b>${U.latest ? esc(U.latest) : 'לא נמצאה (צריך קישור GitHub Releases למעלה)'}</b></div>
+        <div><span>מחשבים בגרסה ישנה</span><b>${U.latest ? fmt(U.outdated) : '—'}</b></div>
+        <div><span>גרסאות מותקנות</span><b>${U.versions.length ? U.versions.map((v) => `${esc(v.v)} (${fmt(v.n)})`).join(' · ') : '—'}</b></div></div>
+      <label class="chk"><input type="checkbox" id="autoup" ${s.auto_update ? 'checked' : ''} ${dis}> עדכון אוטומטי: המחשבים מתעדכנים בלילה (00:00–05:00), ומחשב שלא היה דלוק בלילה מתעדכן אחרי 3 ימים</label>
+      ${admin && U.latest && U.outdated ? `<div class="btns" style="margin-top:10px"><button class="btn" id="upall">${I('refresh')} עדכון ${fmt(U.outdated)} מחשבים עכשיו</button></div>` : ''}
+    </div>
     <div class="card"><h2>${I('lock')} אבטחה</h2>
       <div class="btns"><button class="btn sec" id="pw">החלפת סיסמה</button>${ME.user.totp ? '<span class="tag ok">אימות דו-שלבי פעיל</span>' : '<button class="btn" id="tfa">הפעלת אימות דו-שלבי</button>'}</div>
     </div>`;
@@ -577,6 +702,10 @@ on(/^\/settings$/, async (m, q, main) => {
   $$('[name=wm_company],[name=wm_phone]', main).forEach((el) => (el.oninput = repaint));
   const sv = $('#save');
   if (sv) sv.onclick = async () => { const b = collect(); delete b.code; try { await api('/api/settings', { method: 'POST', body: b }); ME = null; toast('נשמר'); route(); } catch (e) { fail(e); } };
+  const au = $('#autoup');
+  if (au && admin) au.onchange = async () => { await api('/api/settings', { method: 'POST', body: { auto_update: au.checked } }); toast('נשמר'); };
+  const ua = $('#upall');
+  if (ua) ua.onclick = async () => { const r = await api('/api/settings/update-all', { method: 'POST' }); toast(`${r.count} מחשבים יתעדכנו לגרסה ${r.version} בדיווח הבא`); route(); };
   const lf = $('#logo');
   if (lf) lf.onchange = () => {
     const f = lf.files[0];

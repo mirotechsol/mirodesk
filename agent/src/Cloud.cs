@@ -17,13 +17,13 @@ namespace MiroDesk
         readonly HttpClient http;
         static Cloud() { ServicePointManager.SecurityProtocol |= SecurityProtocolType.Tls12; }
 
-        public Cloud(AgentConfig cfg)
+        public Cloud(AgentConfig cfg, int timeoutSec = 60)
         {
             var h = new HttpClientHandler();
             if (cfg.Proxy == "none") h.UseProxy = false;
             else if (!string.IsNullOrWhiteSpace(cfg.Proxy)) { h.Proxy = new WebProxy(cfg.Proxy, true); h.UseProxy = true; }
             else { h.Proxy = WebRequest.GetSystemWebProxy(); h.Proxy.Credentials = CredentialCache.DefaultCredentials; h.UseProxy = true; }
-            http = new HttpClient(h) { Timeout = TimeSpan.FromSeconds(60), BaseAddress = new Uri(cfg.Server.TrimEnd('/') + "/") };
+            http = new HttpClient(h) { Timeout = TimeSpan.FromSeconds(timeoutSec), BaseAddress = new Uri(cfg.Server.TrimEnd('/') + "/") };
             http.DefaultRequestHeaders.UserAgent.ParseAdd("MiroDesk/" + Util.Version);
             if (!string.IsNullOrEmpty(cfg.Token))
             {
@@ -50,6 +50,17 @@ namespace MiroDesk
             var r = http.GetAsync(pathOrUrl).GetAwaiter().GetResult();
             if (!r.IsSuccessStatusCode) return null;
             return r.Content.ReadAsByteArrayAsync().GetAwaiter().GetResult();
+        }
+        /// <summary>Streams a (large) download to a file; returns the HTTP status.</summary>
+        public int Download(string pathOrUrl, string file)
+        {
+            using (var r = http.GetAsync(pathOrUrl, HttpCompletionOption.ResponseHeadersRead).GetAwaiter().GetResult())
+            {
+                if (!r.IsSuccessStatusCode) return (int)r.StatusCode;
+                using (var src = r.Content.ReadAsStreamAsync().GetAwaiter().GetResult())
+                using (var dst = System.IO.File.Create(file)) src.CopyTo(dst);
+                return 200;
+            }
         }
         public void Dispose() { http.Dispose(); }
     }

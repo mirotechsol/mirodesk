@@ -22,6 +22,25 @@ namespace MiroDesk
                 new Engine(stop).Run();
                 return 0;
             }
+            // installer helper:  MiroDesk.exe --label-file <path>   (UTF-8 file with the computer name typed in the installer)
+            var li = Array.IndexOf(a, "--label-file");
+            if (li >= 0 && args.Length > li + 1)
+            {
+                Paths.Ensure();
+                try
+                {
+                    var name = System.IO.File.ReadAllText(args[li + 1], System.Text.Encoding.UTF8).Trim().Trim('\uFEFF');
+                    try { System.IO.File.Delete(args[li + 1]); } catch { }
+                    if (name.Length > 60) name = name.Substring(0, 60);
+                    var cfg = AgentConfig.Load();
+                    if (name.Length > 0 && name != cfg.Label) { cfg.Label = name; cfg.LabelPending = true; cfg.Save(); }
+                }
+                catch (Exception e) { Util.Log("label: " + e.Message); }
+                if (Array.IndexOf(a, "--configure") < 0) return 0;
+            }
+            // uninstaller / manual upgrade:  MiroDesk.exe --gate uninstall|upgrade [code]
+            var gi = Array.IndexOf(a, "--gate");
+            if (gi >= 0 && args.Length > gi + 1) return Gate.Ask(a[gi + 1], args.Length > gi + 2 ? args[gi + 2] : "");
             // installer helper:  MiroDesk.exe --configure <install code> <server url>
             var ci = Array.IndexOf(a, "--configure");
             if (ci >= 0 && args.Length > ci + 2)

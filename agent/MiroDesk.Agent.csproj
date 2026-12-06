@@ -7,7 +7,7 @@
     <AssemblyName>MiroDesk</AssemblyName>
     <RootNamespace>MiroDesk</RootNamespace>
     <ApplicationIcon>assets\app.ico</ApplicationIcon>
-    <Version>1.0.0</Version>
+    <Version>1.1.0</Version>
     <Company>Mirotech Solutions</Company>
     <Product>MiroDesk</Product>
     <AssemblyTitle>MiroDesk</AssemblyTitle>

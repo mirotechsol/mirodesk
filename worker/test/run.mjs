@@ -103,12 +103,74 @@ r1 = await rep();
 assert.equal(r1.j.commands[0].kind, 'rd_rotate'); ok('password rotation 10 minutes after connect');
 assert.ok((await call('a', 'GET', '/api/audit')).j.rows.find((x) => x.action === 'remote_control')); ok('remote session audited');
 
-// technician permissions
+// technician permissions (tech user is created here and reused below)
 assert.equal((await call('a', 'POST', '/api/users', { email: TECH, password: 'secret123', role: 'tech' })).s, 200);
 await call('t', 'POST', '/api/auth/login', { email: TECH, password: 'secret123' });
 assert.equal((await call('t', 'POST', '/api/settings', { wm_company: 'x' })).s, 403);
 assert.equal((await call('t', 'DELETE', `/api/devices/${devs[0].id}`)).s, 403);
 assert.equal((await call('t', 'POST', `/api/devices/${devs[0].id}/remote`)).s, 200); ok('technician permissions');
+
+
+// ---------- 1.1: Hebrew name, policy, uninstall protection, auto-update ----------
+const guid2 = '1f8fad5b-d9cb-469f-a165-70867728950f';
+const en2 = await call('x', 'POST', '/api/agent/enroll', { code, guid: guid2, hostname: 'DESKTOP-7QX2', label: 'מחשב קבלה – דנה' });
+assert.equal(en2.s, 200);
+const AH2 = { authorization: 'Bearer ' + en2.j.token, 'x-device': guid2 };
+const rep2 = (extra = {}) => call('x', 'POST', '/api/agent/report', { version: '1.1.0', system: { hostname: 'DESKTOP-7QX2' }, ...extra }, AH2);
+let d2 = (await call('a', 'GET', '/api/devices?q=7QX2')).j.devices[0];
+assert.equal(d2.label, 'מחשב קבלה – דנה');
+assert.equal(d2.uninst_secret, undefined); ok('Hebrew computer name from the installer, secret hidden');
+await rep2({ label: 'קבלה 2' });
+d2 = (await call('a', 'GET', `/api/devices/${d2.id}`)).j.device;
+assert.equal(d2.label, 'קבלה 2'); ok('name typed on reinstall updates the label');
+
+assert.equal((await call('a', 'PUT', `/api/customers/${c.j.id}/policy`, { filter: 'family', cats: ['social', 'nope'], block: 'https://Example.com/path\nnot a domain\n*.ads.net', allow: 'kids.facebook.com', lock: 'off' })).s, 200);
+let pr = (await rep2()).j;
+assert.equal(pr.policy.filter, 'family');
+assert.equal(pr.policy.safesearch, true);
+assert.ok(pr.policy.block.includes('example.com') && pr.policy.block.includes('ads.net') && pr.policy.block.includes('facebook.com'));
+assert.ok(!pr.policy.block.includes('not'));
+assert.deepEqual(pr.policy.allow, ['kids.facebook.com']);
+assert.equal(pr.policy.protect, true);
+assert.equal(pr.policy.allow_uninstall, false);
+assert.ok(pr.policy.secret.length >= 20);
+assert.ok(pr.policy.mgmt.includes('desk.test')); ok('customer policy reaches the agent (filter, categories, lists)');
+
+assert.equal((await call('t', 'PUT', `/api/devices/${d2.id}/policy`, { policy: { protect: false } })).s, 403);
+assert.equal((await call('t', 'PUT', `/api/devices/${d2.id}/policy`, { policy: { lock: 'full' } })).s, 200);
+pr = (await rep2()).j;
+assert.equal(pr.policy.lock, 'full');
+assert.equal(pr.policy.filter, 'family'); ok('per-PC internet lock overrides only the lock');
+await call('a', 'PUT', `/api/devices/${d2.id}/policy`, { inherit: true });
+assert.equal((await rep2()).j.policy.lock, 'off'); ok('back to the customer policy');
+
+assert.equal((await call('t', 'POST', `/api/devices/${d2.id}/uninstall-code`)).s, 403);
+const uc = (await call('a', 'POST', `/api/devices/${d2.id}/uninstall-code`)).j;
+const hm = async (secret, win) => { const k = await crypto.subtle.importKey('raw', new TextEncoder().encode(secret), { name: 'HMAC', hash: 'SHA-256' }, false, ['sign']);
+  const h = new Uint8Array(await crypto.subtle.sign('HMAC', k, new TextEncoder().encode(String(win)))); return String((((h[0] & 0x7f) << 24) | (h[1] << 16) | (h[2] << 8) | h[3]) % 1000000).padStart(6, '0'); };
+assert.equal(uc.code, await hm(pr.policy.secret, Math.floor(Date.now() / 1000 / 600))); ok('one-time uninstall code (admin only) matches the agent formula');
+await call('a', 'POST', `/api/devices/${d2.id}/unlock`, { minutes: 60 });
+assert.equal((await rep2()).j.policy.allow_uninstall, true); ok('console can allow removal for an hour');
+
+await rep2({ blocked: { 'www.facebook.com': 5, 'bad host!': 1 }, policy_status: { filter: 'family', lock: 'off', dns: true, protected: true } });
+await rep2({ blocked: { 'www.facebook.com': 2 } });
+const det2 = (await call('a', 'GET', `/api/devices/${d2.id}`)).j;
+assert.equal(det2.blocks.length, 1);
+assert.equal(det2.blocks[0].n, 7);
+assert.equal(det2.device.pol_status.filter, 'family'); ok('blocked-site log + applied status');
+
+assert.equal((await call('x', 'POST', '/api/agent/event', { type: 'uninstall', how: 'code' }, AH2)).s, 200);
+assert.ok((await call('a', 'GET', '/api/alerts')).j.alerts.find((a) => a.code === 'uninstalled')); ok('uninstall reported to the console');
+
+db.prepare(`INSERT OR REPLACE INTO settings(key,value) VALUES('latest_version','1.2.0'),('latest_checked',?)`).run(String(Math.floor(Date.now() / 1000)));
+pr = (await rep2()).j;
+assert.equal(pr.update.version, '1.2.0');
+assert.ok(pr.update.url.endsWith('/api/agent/installer'));
+assert.equal(pr.update.auto, true);
+const ua = (await call('a', 'POST', '/api/settings/update-all')).j;
+assert.equal(ua.count, 2);
+assert.equal((await rep2()).j.commands.find((x) => x.kind === 'update').kind, 'update'); ok('auto-update info + "update all" command');
+assert.equal((await call('a', 'GET', '/api/settings')).j.update.outdated, 2); ok('settings show outdated agents');
 
 // offline cron
 db.prepare('UPDATE devices SET last_seen=last_seen-7200').run();

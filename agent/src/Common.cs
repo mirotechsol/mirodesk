@@ -16,10 +16,14 @@ namespace MiroDesk
         public static string Logo { get { return Path.Combine(Root, "logo.png"); } }
         public static string Inbox { get { return Path.Combine(Root, "inbox"); } }
         public static string Logs { get { return Path.Combine(Root, "logs"); } }
+        public static string Policy { get { return Path.Combine(Root, "policy.json"); } }          // SYSTEM only (holds the uninstall secret)
+        public static string PolicyState { get { return Path.Combine(Root, "policy-state.json"); } } // what we changed, so it can be restored
+        public static string Gate { get { return Path.Combine(Root, "gate"); } }                    // uninstall / upgrade requests (admins write)
+        public static string Update { get { return Path.Combine(Root, "update"); } }
         public static string AppDir { get { return Path.GetDirectoryName(Assembly.GetExecutingAssembly().Location); } }
         public static void Ensure()
         {
-            foreach (var d in new[] { Root, Inbox, Logs }) Directory.CreateDirectory(d);
+            foreach (var d in new[] { Root, Inbox, Logs, Gate }) Directory.CreateDirectory(d);
         }
     }
 
@@ -31,6 +35,8 @@ namespace MiroDesk
         public string Guid = "";        // this PC's identity, created once
         public string Token = "";       // bearer token returned by /api/agent/enroll
         public string Proxy = "";       // empty = system proxy; "none" = direct
+        public string Label = "";       // computer name typed in the installer (Hebrew), shown in the console
+        public bool LabelPending;       // not yet sent to the cloud
         public bool Valid { get { return (Server.StartsWith("https://") || Server.StartsWith("http://localhost")) && (Token.Length > 0 || IsCode(Code)); } }
         public static bool IsCode(string s)
         {
@@ -57,6 +63,14 @@ namespace MiroDesk
         public string Error = "";
         public string RdId = "";
         public bool Revoked;
+        public string LatestVersion = "";
+        public string UpdateStatus = "";
+        public long LastUpdateTry;
+        public long LatestSeenAt;
+        public string Filter = "off";   // content filter actually applied
+        public string Lock = "off";     // internet lock actually applied
+        public bool Protected;          // uninstall protection active
+        public string PolicyError = "";
         public static AgentState Load()
         {
             try { return Json.Parse<AgentState>(File.ReadAllText(Paths.State)) ?? new AgentState(); }
@@ -119,6 +133,38 @@ namespace MiroDesk
             }
             catch (Exception e) { Log("protect config: " + e.Message); }
         }
+        /// <summary>policy.json holds the uninstall secret: SYSTEM only, so a local admin cannot read it.</summary>
+        public static void ProtectSystemOnly(string path)
+        {
+            try
+            {
+                var fs = new System.Security.AccessControl.FileSecurity();
+                fs.SetAccessRuleProtection(true, false);
+                fs.AddAccessRule(new System.Security.AccessControl.FileSystemAccessRule(new System.Security.Principal.SecurityIdentifier(System.Security.Principal.WellKnownSidType.LocalSystemSid, null),
+                    System.Security.AccessControl.FileSystemRights.FullControl, System.Security.AccessControl.AccessControlType.Allow));
+                File.SetAccessControl(path, fs);
+            }
+            catch (Exception e) { Log("protect policy: " + e.Message); }
+        }
+        /// <summary>Runs a console tool hidden and returns its exit code (output in 'output').</summary>
+        public static int Run(string exe, string args, out string output, int timeoutMs = 30000)
+        {
+            output = "";
+            try
+            {
+                var psi = new System.Diagnostics.ProcessStartInfo(exe, args) { UseShellExecute = false, CreateNoWindow = true, RedirectStandardOutput = true, RedirectStandardError = true };
+                using (var p = System.Diagnostics.Process.Start(psi))
+                {
+                    var o = p.StandardOutput.ReadToEndAsync(); var e = p.StandardError.ReadToEndAsync();
+                    if (!p.WaitForExit(timeoutMs)) { try { p.Kill(); } catch { } return -1; }
+                    output = o.Result + e.Result;
+                    return p.ExitCode;
+                }
+            }
+            catch (Exception ex) { output = ex.Message; return -1; }
+        }
+        public static int Run(string exe, string args) { string o; return Run(exe, args, out o); }
+        public static string Sys(string exe) { return Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.System), exe); }
         static readonly object logLock = new object();
         public static void Log(string msg)
         {

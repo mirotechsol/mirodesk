@@ -196,3 +196,16 @@ tr.ctxable td:first-child{position:relative}
 td.wrap{white-space:normal;min-width:220px}
 .mbar{min-width:84px}.mbar .b{min-width:38px}
 @media (max-width:1400px){.hide-md{display:none}}
+
+/* policy editor */
+.modal.wide{max-width:760px;width:calc(100vw - 32px)}
+.pol .sup-h:first-child{margin-top:0}
+.opts{display:grid;grid-template-columns:repeat(auto-fit,minmax(150px,1fr));gap:8px}
+.opt{display:flex;flex-direction:column;gap:4px;border:1px solid var(--line,#E3E8F1);border-radius:12px;padding:10px 12px;cursor:pointer;background:#fff;transition:border-color .15s,background .15s}
+.opt input{position:absolute;opacity:0;pointer-events:none}
+.opt b{font-size:14px}
+.opt span{font-size:12px;color:#64748B;line-height:1.4}
+.opt.on{border-color:#1D6FE0;background:#EEF5FF;box-shadow:0 0 0 1px #1D6FE0 inset}
+.opt.bad.on{border-color:#DC2626;background:#FEF2F2;box-shadow:0 0 0 1px #DC2626 inset}
+.cats{display:flex;flex-wrap:wrap;gap:6px 18px;margin-bottom:10px}
+textarea{width:100%;box-sizing:border-box;border:1px solid #D3DBE7;border-radius:10px;padding:8px 10px;font:13px/1.5 ui-monospace,Consolas,monospace;resize:vertical}

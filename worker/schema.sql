@@ -52,6 +52,13 @@ CREATE TABLE IF NOT EXISTS customers (
   wm_text TEXT,                               -- extra line, e.g. support phone
   wm_position TEXT NOT NULL DEFAULT 'br',     -- br | bl | tr | tl
   wm_opacity INTEGER NOT NULL DEFAULT 35,     -- percent
+  pol_filter TEXT NOT NULL DEFAULT 'off',     -- content filter: off | security | family | strict
+  pol_safesearch INTEGER NOT NULL DEFAULT 0,  -- force SafeSearch (Google/Bing/YouTube/DuckDuckGo)
+  pol_cats TEXT,                              -- blocked categories, comma list: social,video,games,gambling,dating
+  pol_block TEXT,                             -- blocked domains, one per line
+  pol_allow TEXT,                             -- always-allowed domains (and the only ones allowed when pol_lock='allow')
+  pol_lock TEXT NOT NULL DEFAULT 'off',       -- internet lock: off | allow (allowed sites only) | full (no internet)
+  pol_protect INTEGER NOT NULL DEFAULT 1,     -- uninstall protection
   created_at INTEGER NOT NULL
 );
 
@@ -87,6 +94,12 @@ CREATE TABLE IF NOT EXISTS devices (
   tags TEXT,
   notes TEXT,
   revoked INTEGER NOT NULL DEFAULT 0,
+  policy TEXT,                                -- JSON: per-PC overrides of the customer policy (null = as the customer)
+  uninst_secret TEXT,                         -- shared with the agent; one-time uninstall codes are derived from it
+  unlock_until INTEGER,                       -- uninstall allowed without a code until this time
+  pol_status TEXT,                            -- JSON reported by the agent: filter/lock/protection actually applied
+  label_from_install INTEGER NOT NULL DEFAULT 0,
+  uninstalled_at INTEGER,
   created_at INTEGER NOT NULL
 );
 CREATE INDEX IF NOT EXISTS ix_devices_customer ON devices(customer_id);
@@ -154,4 +167,11 @@ CREATE TABLE IF NOT EXISTS remote_sessions (
   user_id INTEGER NOT NULL,
   started_at INTEGER NOT NULL,
   ip TEXT
+);
+CREATE TABLE IF NOT EXISTS web_blocks (
+  device_id INTEGER NOT NULL,
+  day INTEGER NOT NULL,                       -- unix day
+  domain TEXT NOT NULL,
+  count INTEGER NOT NULL,
+  PRIMARY KEY (device_id, day, domain)
 );
