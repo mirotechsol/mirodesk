@@ -513,7 +513,13 @@ async function installerResponse(env, fname) {
     const obj = await env.FILES.get('MiroDesk_Setup.exe');
     if (obj) return new Response(obj.body, { headers });
   }
+  await latestRelease(env);              // refreshes latest_installer / latest_asset_api (cached 5 minutes)
   const s = await cfg(env);
+  // private GitHub repository: download the release asset through the API with the read-only GITHUB_TOKEN
+  if (env.GITHUB_TOKEN && s.latest_asset_api) {
+    const r = await fetch(s.latest_asset_api, { headers: { authorization: `Bearer ${env.GITHUB_TOKEN}`, accept: 'application/octet-stream', 'user-agent': 'MiroDesk' }, redirect: 'follow' });
+    if (r.ok) return new Response(r.body, { headers });
+  }
   const src = s.latest_installer || s.installer_url;
   if (!src) return null;
   const r = await fetch(src, { redirect: 'follow' });
