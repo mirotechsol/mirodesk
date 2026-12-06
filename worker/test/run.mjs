@@ -178,6 +178,32 @@ assert.equal(ua.count, 2);
 assert.equal((await rep2()).j.commands.find((x) => x.kind === 'update').kind, 'update'); ok('auto-update info + "update all" command');
 assert.equal((await call('a', 'GET', '/api/settings')).j.update.outdated, 2); ok('settings show outdated agents');
 
+// service calls (tray → web form → console), like OmniPrint
+pr = (await rep2()).j;
+assert.match(pr.report_url, /\/r\/[a-z0-9]{20}\?pc=\d+&src=tray$/); ok('agent gets the service-call link');
+const rpath = pr.report_url.replace('https://desk.test', '');
+const form1 = await call('y', 'GET', rpath);
+assert.equal(form1.s, 200); assert.ok(String(form1.j).includes('DESKTOP-7QX2')); ok('service-call page shows this computer');
+const tok = rpath.split('/r/')[1].split('?')[0];
+const pcId = rpath.match(/pc=(\d+)/)[1];
+let rf = new FormData(); rf.set('issue', 'network'); rf.set('name', 'ד'); rf.set('phone', '050-1234567'); rf.set('device_id', pcId);
+assert.equal((await call('y', 'POST', `/r/${tok}`, rf)).s, 400); ok('name + phone required');
+rf = new FormData(); rf.set('issue', 'network'); rf.set('name', 'דנה'); rf.set('phone', '050-1234567'); rf.set('device_id', pcId); rf.set('src', 'tray'); rf.set('details', 'אין אינטרנט מהבוקר');
+const sent = await call('y', 'POST', `/r/${tok}`, rf);
+assert.equal(sent.s, 200); assert.ok(String(sent.j).includes('הקריאה נשלחה'));
+let calls = (await call('a', 'GET', '/api/calls')).j.calls;
+assert.equal(calls.length, 1); assert.equal(calls[0].title, 'אין אינטרנט / רשת'); assert.equal(calls[0].source, 'tray'); assert.equal(calls[0].hostname, 'DESKTOP-7QX2'); ok('call opened from the tray');
+assert.ok(db.prepare('SELECT COUNT(*) AS n FROM notifications').get().n >= 1); ok('console users notified');
+assert.equal((await call('a', 'POST', `/api/calls/${calls[0].id}/accept`)).s, 200);
+assert.equal((await call('a', 'POST', `/api/calls/${calls[0].id}/close`, { actions: '' })).s, 400);
+assert.equal((await call('a', 'POST', `/api/calls/${calls[0].id}/close`, { actions: 'הוחלף נתב' })).s, 200);
+assert.equal((await call('a', 'GET', '/api/calls')).j.calls.length, 0);
+assert.equal((await call('a', 'GET', '/api/calls?status=done')).j.calls[0].actions, 'הוחלף נתב'); ok('accept + close call');
+assert.ok((await call('a', 'GET', `/api/customers/${c.j.id}`)).j.calls.length >= 1); ok('customer page lists calls');
+const mc = await call('a', 'POST', '/api/calls', { customer_id: c.j.id, title: 'התקנת מדפסת' });
+assert.equal(mc.s, 200); assert.equal((await call('a', 'POST', `/api/calls/${mc.j.id}/cancel`, { reason: 'כפול' })).s, 200); ok('manual call + cancel');
+assert.ok((await call('a', 'GET', '/api/push/key')).j.key.length > 40); ok('push key');
+
 // offline cron
 db.prepare('UPDATE devices SET last_seen=last_seen-7200').run();
 const jobs = [];

@@ -52,9 +52,16 @@ namespace MiroDesk
             for (int i = 0; i < lines.Count; i++)
                 flow.Controls.Add(new Label { Text = lines[i], AutoSize = true, Font = new Font("Segoe UI", i == 0 ? 10.5f : 10f, i == 0 ? FontStyle.Bold : FontStyle.Regular), Margin = new Padding(0, 2, 0, 2) });
 
+            if (!string.IsNullOrEmpty(st.ReportUrl))
+            {
+                var call = new Button { Text = "פתיחת קריאת שירות", AutoSize = true, FlatStyle = FlatStyle.Flat, ForeColor = Color.FromArgb(17, 36, 62), BackColor = Color.FromArgb(242, 169, 0), Font = new Font("Segoe UI", 10f, FontStyle.Bold), Margin = new Padding(0, 10, 0, 0), Cursor = Cursors.Hand };
+                call.FlatAppearance.BorderSize = 0;
+                call.Click += (s, e) => { Close(); TrayContext.OpenCall(); };
+                flow.Controls.Add(call);
+            }
             if (!string.IsNullOrEmpty(st.RdId))
             {
-                var copy = new Button { Text = "העתקת מזהה התמיכה", AutoSize = true, FlatStyle = FlatStyle.Flat, ForeColor = Color.White, BackColor = Color.FromArgb(29, 111, 224), Margin = new Padding(0, 10, 0, 0), Cursor = Cursors.Hand };
+                var copy = new Button { Text = "העתקת מזהה התמיכה", AutoSize = true, FlatStyle = FlatStyle.Flat, ForeColor = Color.White, BackColor = Color.FromArgb(29, 111, 224), Margin = new Padding(0, 6, 0, 0), Cursor = Cursors.Hand };
                 copy.FlatAppearance.BorderSize = 0;
                 copy.Click += (s, e) => { try { Clipboard.SetText(st.RdId); copy.Text = "הועתק ✓"; } catch { } };
                 flow.Controls.Add(copy);

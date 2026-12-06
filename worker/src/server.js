@@ -406,6 +406,232 @@ async function latestRelease(env) {
 }
 const verGt = (a, b) => { const x = String(a || '').split('.').map(Number), y = String(b || '').split('.').map(Number); for (let i = 0; i < 3; i++) { if ((x[i] || 0) !== (y[i] || 0)) return (x[i] || 0) > (y[i] || 0); } return false; };
 
+
+const CALL_SELECT = `SELECT s.*, c.name AS customer, c.address, c.phone AS customer_phone, c.contact, d.hostname, d.label AS device_label, d.local_ip AS ip, d.rd_id, a.name AS tech_name,
+  (SELECT group_concat(p.id) FROM call_photos p WHERE p.call_id=s.id) AS photo_ids
+  FROM service_calls s JOIN customers c ON c.id=s.customer_id LEFT JOIN devices d ON d.id=s.device_id LEFT JOIN users a ON a.id=s.assigned_to`;
+// ---------- service calls (copied from OmniPrint: tray → web form → push to console / phone) ----------
+const ISSUE_ICONS = {
+  slow: 'M12 22a10 10 0 1 0 0-20 10 10 0 0 0 0 20zM12 6v6l4 2',
+  network: 'M5 12.6a10 10 0 0 1 14 0M8.5 16.1a5 5 0 0 1 7 0M2 8.8a15 15 0 0 1 20 0M12 20h.01',
+  error: 'M10.3 3.9L1.8 18a2 2 0 0 0 1.7 3h17a2 2 0 0 0 1.7-3L13.7 3.9a2 2 0 0 0-3.4 0zM12 9v4M12 17h.01',
+  app: 'M3 4h18v16H3zM3 9h18M7 6.5h.01M10 6.5h.01',
+  mail: 'M4 4h16v16H4zM22 6l-10 7L2 6',
+  print: 'M6 9V3h12v6M6 18H4a2 2 0 0 1-2-2v-5a2 2 0 0 1 2-2h16a2 2 0 0 1 2 2v5a2 2 0 0 1-2 2h-2M6 14h12v7H6z',
+  virus: 'M12 2l8 4v6c0 5-3.5 9-8 10-4.5-1-8-5-8-10V6zM9 12l2 2 4-4',
+  pc: 'M2 4h20v12H2zM8 20h8M12 16v4',
+  other: 'M5 12h.01M12 12h.01M19 12h.01',
+};
+const DEFAULT_ISSUES = [
+  { id: 'slow', label: 'המחשב איטי / נתקע', icon: 'slow' }, { id: 'network', label: 'אין אינטרנט / רשת', icon: 'network' },
+  { id: 'error', label: 'הודעת שגיאה על המסך', icon: 'error' }, { id: 'app', label: 'בעיה בתוכנה', icon: 'app' },
+  { id: 'mail', label: 'בעיה במייל', icon: 'mail' }, { id: 'print', label: 'בעיה בהדפסה', icon: 'print' },
+  { id: 'virus', label: 'חשד לווירוס / פריצה', icon: 'virus' }, { id: 'other', label: 'אחר', icon: 'other' },
+];
+const ico = (name, size = 26) => `<svg width="${size}" height="${size}" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="${ISSUE_ICONS[name] || ISSUE_ICONS.other}"/></svg>`;
+async function ensureReportToken(env, c) {
+  if (c.report_token) return c.report_token;
+  const t = rnd(20);
+  await run(env, 'UPDATE customers SET report_token=? WHERE id=? AND report_token IS NULL', t, c.id);
+  return (await first(env, 'SELECT report_token FROM customers WHERE id=?', c.id)).report_token;
+}
+// ---------- call photos ----------
+// The report page shrinks photos in the browser (max 1600px, JPEG ~70%) → ~150–300KB each.
+// Server keeps at most 3 per call, max 1.5MB each, and the cron deletes them 30 days after the call is closed (90 days max).
+const MAX_PHOTOS = 3, MAX_PHOTO_BYTES = 1_500_000, PHOTO_KEEP_DAYS = 30, PHOTO_MAX_DAYS = 90;
+function imageType(b) {
+  if (b[0] === 0xff && b[1] === 0xd8 && b[2] === 0xff) return 'image/jpeg';
+  if (b[0] === 0x89 && b[1] === 0x50 && b[2] === 0x4e && b[3] === 0x47) return 'image/png';
+  if (b[0] === 0x52 && b[1] === 0x49 && b[2] === 0x46 && b[3] === 0x46 && b[8] === 0x57 && b[9] === 0x45 && b[10] === 0x42 && b[11] === 0x50) return 'image/webp';
+  return null;
+}
+async function savePhotos(env, callId, files) {
+  let n = 0;
+  for (const f of files || []) {
+    if (n >= MAX_PHOTOS) break;
+    if (!f || typeof f === 'string' || !f.size || f.size > MAX_PHOTO_BYTES) continue;
+    const b = new Uint8Array(await f.arrayBuffer());
+    const type = imageType(b);
+    if (!type) continue;                       // only real JPEG/PNG/WEBP (checked by content, not by name)
+    await run(env, 'INSERT INTO call_photos(call_id,mime,size,data,created_at) VALUES(?,?,?,?,?)', callId, type, b.length, b, now());
+    n++;
+  }
+  return n;
+}
+
+function reportShell(title, inner, head = '') {
+  return `<!doctype html><html dir="rtl" lang="he"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta name="theme-color" content="#13294B"><title>${esc(title)}</title>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Heebo:wght@400;500;700;800&display=swap"><style>
+*{box-sizing:border-box}body{margin:0;font-family:Heebo,Arial,sans-serif;background:#F4F6FA;color:#0F1B2D;overflow-x:hidden}
+.top{background:#13294B;color:#fff;padding:22px 18px 64px;text-align:center}.top .lg{display:inline-flex;background:#fff;border-radius:14px;padding:8px 14px;margin-bottom:12px}
+.top .lg img{max-height:48px;max-width:200px;object-fit:contain;display:block}.top .co{font-weight:800;font-size:18px;margin-bottom:10px}
+.top h1{margin:0;font-size:24px;font-weight:800}.top p{margin:4px 0 0;color:#C9D3E3;font-size:15px}
+.wrap{position:relative;max-width:520px;margin:-46px auto 0;padding:0 14px 32px}
+.card{background:#fff;border-radius:18px;padding:18px;margin-bottom:14px;box-shadow:0 6px 24px rgba(19,41,75,.08)}
+.step{display:flex;align-items:center;gap:8px;font-weight:700;font-size:16px;margin:0 0 12px}.step b{width:26px;height:26px;border-radius:50%;background:#F2A900;color:#13294B;display:inline-flex;align-items:center;justify-content:center;font-size:14px}
+.grid{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:10px}
+.tile{position:relative;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:8px;text-align:center;min-height:100px;padding:12px 8px;border:2px solid #E3E8F1;border-radius:14px;background:#fff;color:#13294B;font-size:14px;font-weight:500;line-height:1.3;cursor:pointer}
+.tile input{position:absolute;opacity:0;pointer-events:none}.tile svg{color:#13294B}
+.tile:has(input:checked){border-color:#13294B;background:#F2F6FC;box-shadow:inset 0 0 0 1px #13294B}.tile:has(input:checked) svg{color:#F2A900}
+.tile:has(input:focus-visible){outline:3px solid #9DB6E3}
+.mach{display:flex;flex-direction:column;gap:8px}.mach .tile{flex-direction:row;justify-content:flex-start;min-height:60px;padding:10px 14px;text-align:right;gap:12px}
+.mach .tile small{display:block;color:#5B6B82;font-weight:400}
+label.f{display:block;font-size:14px;color:#5B6B82;margin:12px 0 6px}input.t,textarea{width:100%;padding:13px;border:1px solid #D3DBE7;border-radius:12px;font:inherit;font-size:16px;background:#fff}
+textarea{min-height:84px}.two{display:grid;grid-template-columns:1fr 1fr;gap:10px}
+button{width:100%;margin-top:6px;padding:16px;border:0;border-radius:14px;background:#13294B;color:#fff;font:inherit;font-weight:800;font-size:18px;cursor:pointer}
+button.sec{background:#fff;color:#B91C1C;border:1.5px solid #F3C3C3;font-size:16px;font-weight:700;padding:13px}
+.ok{display:flex;flex-direction:column;align-items:center;gap:6px;text-align:center;padding:8px 0 4px}.ok .ck{width:64px;height:64px;border-radius:50%;background:#DCFCE7;color:#15803D;display:flex;align-items:center;justify-content:center}
+.ok h2{margin:6px 0 0;font-size:22px}.mut{color:#5B6B82;font-size:14px;text-align:center}.mut a{color:#13294B;font-weight:700}
+.hp{position:absolute;top:0;right:0;width:1px;height:1px;opacity:0;overflow:hidden;pointer-events:none;border:0;padding:0}
+.phpick{display:flex;align-items:center;justify-content:center;gap:10px;border:2px dashed #C9D3E3;border-radius:14px;padding:16px;cursor:pointer;color:#13294B;font-weight:700;background:#F8FAFD}
+.phpick input{position:absolute;opacity:0;width:1px;height:1px}
+.phpick:focus-within{outline:3px solid #F7801A55}
+.thumbs{display:flex;gap:8px;flex-wrap:wrap;margin-top:10px}.thumbs img{width:76px;height:76px;object-fit:cover;border-radius:10px;border:1px solid #E3E8F1}
+.phnote{font-size:12px;color:#5B6B82;margin-top:6px}
+.call{display:flex;align-items:center;gap:10px;border-top:1px solid #EEF2F7;padding-top:12px;margin-top:12px}.call div{flex:1}.call form{flex-shrink:0}.call button{width:auto;padding:9px 12px;font-size:14px;margin:0}
+.tag{display:inline-block;background:#FEF3C7;color:#92400E;border-radius:20px;padding:2px 10px;font-size:12px;font-weight:700}
+</style></head><body>${head}<div class="wrap">${inner}</div></body></html>`;
+}
+function reportHead(token, s, title, sub) {
+  const logo = s.wm_logo ? `<div class="lg"><img src="/r/${token}/logo?v=${s.wm_logo_ver || 0}" alt="${esc(s.wm_company || '')}"></div>` : `<div class="co">${esc(s.wm_company || 'Mirotech Solutions')}</div>`;
+  return `<header class="top">${logo}<h1>${esc(title)}</h1>${sub ? `<p>${esc(sub)}</p>` : ''}</header>`;
+}
+const CHECK_SVG = '<svg width="34" height="34" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M20 6L9 17l-5-5"/></svg>';
+function openCallsFromCookies(req) {
+  const out = [];
+  for (const m of (req.headers.get('cookie') || '').matchAll(/(?:^|;\s*)mpc_(\d+)=([a-z0-9]{24})/g)) out.push({ id: +m[1], ct: m[2] });
+  return out.slice(0, 10);
+}
+async function reportPage(req, env, ctx, token, origin, sub, url) {
+  const c = await first(env, 'SELECT * FROM customers WHERE report_token=?', token);
+  if (!c) return html(reportShell('קישור לא תקין', '<div class="card"><div class="ok"><h2>הקישור לא תקין</h2><p class="mut">פנו לתמיכה הטכנית.</p></div></div>', '<header class="top"><h1>פתיחת קריאת שירות</h1></header>'), 404);
+  const s = await cfg(env);
+  if (sub === 'logo') {
+    if (!s.wm_logo || !['image/png', 'image/jpeg', 'image/webp'].includes(s.wm_logo_type || 'image/png')) return new Response('not found', { status: 404 });
+    return new Response(unb64(s.wm_logo), { headers: { 'content-type': s.wm_logo_type || 'image/png', 'cache-control': 'public, max-age=86400', 'content-security-policy': "default-src 'none'" } });
+  }
+  const ip = ipOf(req);
+  const phoneLine = s.wm_phone ? `<p class="mut">לשאלות: <a href="tel:${esc(s.wm_phone)}" dir="ltr">${esc(s.wm_phone)}</a></p>` : '';
+  const head = (t, st) => reportHead(token, s, t, st);
+  const issues = DEFAULT_ISSUES;
+  const devLabel = (d) => d.label && d.label !== d.hostname ? `${d.label} (${d.hostname || ''})` : d.label || d.hostname || 'מחשב';
+  if (req.method === 'POST' && sub === 'cancel') {
+    const f = await req.formData();
+    const call = await first(env, 'SELECT * FROM service_calls WHERE id=? AND customer_id=?', num(f.get('call')), c.id);
+    if (!call || !call.cancel_token || !safeEqual(call.cancel_token, f.get('ct'))) return html(reportShell('שגיאה', '<div class="card"><div class="ok"><h2>לא ניתן לבטל</h2></div></div>', head('פתיחת קריאת שירות')), 403);
+    if (['open', 'accepted'].includes(call.status)) {
+      await run(env, `UPDATE service_calls SET status='cancelled', closed_at=?, actions=? WHERE id=?`, now(), 'בוטלה ע״י הלקוח – התקלה הסתדרה', call.id);
+      ctx.waitUntil(pushAll(env, { title: `הלקוח ביטל קריאה – ${c.name}`, body: `${call.title}: התקלה הסתדרה`, url: '/#/calls' }).catch(() => {}));
+    }
+    return new Response(reportShell('הקריאה בוטלה', `<div class="card"><div class="ok"><div class="ck">${CHECK_SVG}</div><h2>הקריאה בוטלה</h2><p class="mut">תודה שעדכנתם! אם התקלה חוזרת, אפשר לפתוח קריאה שוב מהאייקון ליד השעון.</p></div></div>`, head('תודה!')),
+      { headers: { 'content-type': 'text/html; charset=utf-8', 'set-cookie': `mpc_${call.id}=; Path=/r/${token}; Max-Age=0; HttpOnly; Secure; SameSite=Lax` } });
+  }
+  if (req.method === 'POST') {
+    if (await lockState(env, ['q:' + ip])) return html(reportShell('נסו מאוחר יותר', '<div class="card"><div class="ok"><h2>נשלחו יותר מדי קריאות</h2><p class="mut">נסו שוב בעוד כרבע שעה, או התקשרו לתמיכה.</p>' + phoneLine + '</div></div>', head('פתיחת קריאת שירות')), 429);
+    await registerFail(env, 'q:' + ip, 6);
+    const f = await req.formData();
+    if (String(f.get('website') || '')) return html(reportShell('נשלח', '<div class="card"><div class="ok"><h2>הקריאה נשלחה</h2></div></div>', head('תודה!')));
+    const issue = issues.find((x) => x.id === String(f.get('issue') || '')) || { label: 'אחר' };
+    const name = String(f.get('name') || '').trim().slice(0, 60), phone = String(f.get('phone') || '').trim().slice(0, 20);
+    const details = String(f.get('details') || '').trim().slice(0, 600);
+    const digits = phone.replace(/\D/g, '');
+    if (name.length < 2 || digits.length < 9 || digits.length > 13)
+      return html(reportShell('חסרים פרטים', `<div class="card"><div class="ok"><h2>חסרים שם וטלפון לחזרה</h2><p class="mut">כדי שנוכל לחזור אליכם, יש למלא שם ומספר טלפון תקין.</p>
+        <a class="sec" style="display:inline-block;margin-top:10px;padding:10px 18px;border-radius:10px;text-decoration:none" href="/r/${token}">חזרה לטופס</a></div></div>`, head('פתיחת קריאת שירות')), 400);
+    let dev = num(f.get('device_id'));
+    const d = dev ? await first(env, 'SELECT id, hostname, label, local_ip FROM devices WHERE id=? AND customer_id=? AND revoked=0', dev, c.id) : null;
+    if (!d) dev = null;
+    const ct = rnd(24);
+    const devName = d ? devLabel(d) : '';
+    const desc = [details, name || phone ? `דיווח: ${name}${phone ? ' · ' + phone : ''}` : ''].filter(Boolean).join('\n');
+    const source = String(f.get('src') || '') === 'tray' ? 'tray' : 'web';
+    const r = await run(env,
+      `INSERT INTO service_calls(customer_id,device_id,title,description,priority,status,created_at,source,reporter,reporter_phone,cancel_token)
+       VALUES(?,?,?,?,'normal','open',?,?,?,?,?)`, c.id, dev, issue.label, desc, now(), source, name, phone, ct);
+    const id = r.meta.last_row_id;
+    const nPhotos = await savePhotos(env, id, f.getAll('photo'));
+    ctx.waitUntil(pushAll(env, { title: `קריאה חדשה – ${c.name}`, body: `${issue.label}${devName ? ' · ' + devName : ''}${name ? ' · ' + name : ''}${nPhotos ? ' · 📷' : ''}`, url: '/#/calls' }).catch(() => {}));
+    return new Response(reportShell('הקריאה נשלחה', `<div class="card"><div class="ok"><div class="ck">${CHECK_SVG}</div><h2>הקריאה נשלחה</h2>
+      <p class="mut">מספר קריאה ${id} · ${esc(issue.label)}${devName ? ' · ' + esc(devName) : ''}</p><p class="mut">${esc(s.wm_company || 'התמיכה')} קיבלו הודעה ויטפלו בהקדם.</p>${phoneLine}</div>
+      <form method="post" action="/r/${token}/cancel"><input type="hidden" name="call" value="${id}"><input type="hidden" name="ct" value="${ct}">
+      <button class="sec">התקלה הסתדרה – ביטול הקריאה</button></form></div>`, head('תודה!', 'הקריאה התקבלה')),
+      { headers: { 'content-type': 'text/html; charset=utf-8', 'set-cookie': `mpc_${id}=${ct}; Path=/r/${token}; Max-Age=${30 * DAY}; HttpOnly; Secure; SameSite=Lax` } });
+  }
+  // GET: the form (+ calls this browser opened that are still open). ?pc=<device id> comes from the tray of that computer.
+  const devices = await all(env, 'SELECT id, hostname, label, local_ip FROM devices WHERE customer_id=? AND revoked=0 ORDER BY COALESCE(label,hostname)', c.id);
+  const pc = devices.find((x) => x.id === num(url.searchParams.get('pc')));
+  const fromTray = url.searchParams.get('src') === 'tray';
+  const mine = [];
+  for (const k of openCallsFromCookies(req)) {
+    const call = await first(env, `SELECT id, title, status, created_at, cancel_token FROM service_calls WHERE id=? AND customer_id=? AND status IN ('open','accepted')`, k.id, c.id);
+    if (call && safeEqual(call.cancel_token, k.ct)) mine.push({ ...call, ct: k.ct });
+  }
+  const mineHtml = mine.length ? `<div class="card"><div class="step">קריאות פתוחות ששלחתם</div>${mine.map((m) => `<div class="call"><div><b>${esc(m.title)}</b><br><span class="tag">${m.status === 'accepted' ? 'בטיפול' : 'פתוחה'}</span></div>
+    <form method="post" action="/r/${token}/cancel"><input type="hidden" name="call" value="${m.id}"><input type="hidden" name="ct" value="${m.ct}"><button class="sec">הסתדר – ביטול</button></form></div>`).join('')}</div>` : '';
+  let n = 0;
+  const machines = pc ? `<input type="hidden" name="device_id" value="${pc.id}"><div class="card"><div class="step">${ico('pc', 22)}<span>המחשב: ${esc(devLabel(pc))}</span></div><p class="mut" style="text-align:right;margin:0">${pc.local_ip ? 'IP: ' + esc(pc.local_ip) : ''}</p></div>`
+    : devices.length > 1 ? `<div class="card"><div class="step"><b>${++n}</b>איזה מחשב?</div><div class="mach">
+      ${devices.map((x, i) => `<label class="tile"><input type="radio" name="device_id" value="${x.id}" ${i === 0 ? 'checked' : ''}>${ico('pc', 26)}<span><b>${esc(x.label || x.hostname || 'מחשב')}</b>${x.label && x.hostname ? `<small>${esc(x.hostname)}</small>` : ''}</span></label>`).join('')}
+      <label class="tile"><input type="radio" name="device_id" value="">${ico('other', 26)}<span>לא בטוח/ה</span></label></div></div>`
+    : devices.length === 1 ? `<input type="hidden" name="device_id" value="${devices[0].id}">` : '';
+  return html(reportShell('פתיחת קריאת שירות', `${mineHtml}<form method="post" action="/r/${token}" enctype="multipart/form-data" id="rf">${machines}
+    <input type="hidden" name="src" value="${fromTray ? 'tray' : 'web'}">
+    <div class="card"><div class="step"><b>${++n}</b>מה קרה?</div><div class="grid">
+      ${issues.map((x, i) => `<label class="tile"><input type="radio" name="issue" value="${esc(x.id)}" ${i === 0 ? 'checked' : ''}>${ico(x.icon, 30)}<span>${esc(x.label)}</span></label>`).join('')}</div></div>
+    <div class="card"><div class="step"><b>${++n}</b>פרטים (לא חובה)</div>
+      <textarea name="details" maxlength="600" placeholder="מה בדיוק קרה? באיזו תוכנה?" aria-label="פרטים"></textarea>
+      <div class="two"><div><label class="f" for="nm">שם <span style="color:#dc2626">*</span></label><input class="t" id="nm" name="name" maxlength="60" minlength="2" autocomplete="name" required></div>
+      <div><label class="f" for="ph">טלפון לחזרה <span style="color:#dc2626">*</span></label><input class="t" id="ph" name="phone" type="tel" maxlength="20" dir="ltr" autocomplete="tel" required pattern="[0-9+\\-\\s]{9,20}" title="מספר טלפון, למשל 050-1234567"></div></div></div>
+    <div class="card"><div class="step"><b>${++n}</b>צילום מסך / תמונה (לא חובה)</div>
+      <label class="phpick">${ico('other', 22).replace(ISSUE_ICONS.other, 'M23 19a2 2 0 0 1-2 2H3a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h4l2-3h6l2 3h4a2 2 0 0 1 2 2zM12 17a4 4 0 1 0 0-8 4 4 0 0 0 0 8z')}<span id="phl">צירוף צילום מסך או תמונה של התקלה</span>
+        <input type="file" name="photo" id="photo" accept="image/*" multiple></label>
+      <div class="thumbs" id="thumbs"></div><div class="phnote">עד ${MAX_PHOTOS} תמונות. למשל: הודעת השגיאה שעל המסך.</div></div>
+    <input class="hp" name="website" tabindex="-1" autocomplete="off" aria-hidden="true">
+    <button id="sendb">שליחת קריאה</button></form>${phoneLine}<script src="/r.js"></script>`, head('פתיחת קריאת שירות', c.name)));
+}
+
+// ---------- Web Push (VAPID, payload-less) ----------
+async function vapidKeys(env) {
+  const s = await getSettings(env);
+  if (s.vapid_public && s.vapid_private) return { pub: s.vapid_public, priv: JSON.parse(s.vapid_private) };
+  const kp = await crypto.subtle.generateKey({ name: 'ECDSA', namedCurve: 'P-256' }, true, ['sign', 'verify']);
+  const pub = b64url(await crypto.subtle.exportKey('raw', kp.publicKey));
+  const priv = await crypto.subtle.exportKey('jwk', kp.privateKey);
+  await setSetting(env, 'vapid_public', pub);
+  await setSetting(env, 'vapid_private', JSON.stringify(priv));
+  return { pub, priv };
+}
+async function sendPush(env, endpoint) {
+  const { pub, priv } = await vapidKeys(env);
+  const key = await crypto.subtle.importKey('jwk', priv, { name: 'ECDSA', namedCurve: 'P-256' }, false, ['sign']);
+  const aud = new URL(endpoint).origin;
+  const header = b64url(enc.encode(JSON.stringify({ typ: 'JWT', alg: 'ES256' })));
+  const payload = b64url(enc.encode(JSON.stringify({ aud, exp: now() + 12 * 3600, sub: 'mailto:admin@mirotech.tech' })));
+  const sig = await crypto.subtle.sign({ name: 'ECDSA', hash: 'SHA-256' }, key, enc.encode(`${header}.${payload}`));
+  const jwt = `${header}.${payload}.${b64url(sig)}`;
+  const r = await fetch(endpoint, {
+    method: 'POST',
+    headers: { TTL: '86400', Urgency: 'high', Authorization: `vapid t=${jwt}, k=${pub}`, 'Content-Length': '0' },
+  });
+  if (r.status === 404 || r.status === 410) await run(env, 'DELETE FROM push_subs WHERE endpoint=?', endpoint);
+  return r.status;
+}
+// MiroDesk: one company → every active console user gets it
+async function pushAll(env, note) {
+  const users = await all(env, 'SELECT id FROM users WHERE active=1');
+  await notifyUsers(env, users.map((u) => u.id), note);
+}
+// store a notification per user (the service worker fetches it on push) and send the push
+async function notifyUsers(env, userIds, note) {
+  const ids = [...new Set(userIds)].filter(Boolean);
+  if (!ids.length) return;
+  const t = now();
+  await env.DB.batch(ids.map((id) => st(env, 'INSERT INTO notifications(user_id,title,body,url,created_at) VALUES(?,?,?,?,?)', id, note.title, note.body, note.url || '/', t)));
+  const ph = ids.map(() => '?').join(',');
+  const subs = await all(env, `SELECT endpoint FROM push_subs WHERE user_id IN (${ph})`, ...ids);
+  await Promise.all(subs.map((x) => sendPush(env, x.endpoint).catch(() => {})));
+}
+
 // ---------- agent API ----------
 async function agentApi(req, env, path, url) {
   const M = req.method;
@@ -516,6 +742,8 @@ async function agentApi(req, env, path, url) {
     const lab = await first(env, 'SELECT label FROM devices WHERE id=?', dev.id);
     return J({
       label: lab?.label || '',
+      report_url: `${url.origin}/r/${await ensureReportToken(env, cust)}?pc=${dev.id}&src=tray`,
+      support: { company: s.wm_company || '', phone: s.wm_phone || '' },
       policy: agentPolicy(env, dev, cust, s, url.origin),
       update: lr.version ? { version: lr.version, url: `${url.origin}/api/agent/installer`, sha256: lr.sha256, auto: s.auto_update !== '0' } : null,
       ok: true,
@@ -610,6 +838,8 @@ async function cron(env) {
   await run(env, 'DELETE FROM commands WHERE created_at < ?', t - 30 * DAY);
   await run(env, 'DELETE FROM software_log WHERE ts < ?', t - 365 * DAY);
   await run(env, 'DELETE FROM web_blocks WHERE day < ?', Math.floor(t / DAY) - 30);
+  await run(env, 'DELETE FROM notifications WHERE created_at < ?', t - 30 * DAY);
+  await run(env, `DELETE FROM call_photos WHERE created_at < ? OR call_id IN (SELECT id FROM service_calls WHERE status IN ('done','cancelled') AND COALESCE(closed_at, created_at) < ?)`, t - PHOTO_MAX_DAYS * DAY, t - PHOTO_KEEP_DAYS * DAY);
   // devices silent for 30 minutes+
   const silent = await all(env, `SELECT * FROM devices d WHERE revoked=0 AND last_seen IS NOT NULL AND last_seen < ?
     AND NOT EXISTS (SELECT 1 FROM alerts a WHERE a.device_id=d.id AND a.code='offline' AND a.resolved_at IS NULL)`, t - 1800);
@@ -664,6 +894,8 @@ async function handle(req, env, ctx) {
     const r = await installerResponse(env, `MiroDesk_Setup_${c.enroll_code}.exe`);
     return r || html('<h2 dir="rtl" style="font-family:Arial">קובץ ההתקנה עדיין לא זמין. נסו שוב מאוחר יותר.</h2>', 503);
   }
+  // service-call page (tray → פתיחת קריאה), like OmniPrint's QR page
+  if ((m = path.match(/^\/r\/([a-z0-9]{20})(?:\/(cancel|logo))?$/))) return reportPage(req, env, ctx, m[1], origin, m[2], url);
   if (path === '/api/agent/ping') return J({ ok: true, service: 'mirodesk', time: now() });
   if (path.startsWith('/api/agent/')) return agentApi(req, env, path, url);
   if (!path.startsWith('/api/')) return STATIC['/index.html'] ? new Response(STATIC['/index.html'].body, { headers: { 'content-type': 'text/html; charset=utf-8' } }) : err('not found', 404);
@@ -833,13 +1065,104 @@ async function handle(req, env, ctx) {
     await audit(env, req, user, 'customer_created', b.name);
     return J({ ok: true, id: r.meta.last_row_id });
   }
+  // ----- service calls (OmniPrint) -----
+  if (path === '/api/calls' && M === 'GET') {
+    const status = url.searchParams.get('status') || 'active';
+    const stWhere = status === 'active' ? "s.status IN ('open','accepted')" : status === 'done' ? "s.status IN ('done','cancelled')" : '1=1';
+    const dev = num(url.searchParams.get('device'));
+    const rows = await all(env, `${CALL_SELECT} WHERE ${stWhere}${dev ? ' AND s.device_id=?' : ''}
+       ORDER BY CASE s.priority WHEN 'urgent' THEN 0 ELSE 1 END, s.created_at DESC LIMIT 300`, ...(dev ? [dev] : []));
+    return J({ calls: rows });
+  }
+  if (path === '/api/calls/assignees' && M === 'GET') return J({ users: await all(env, 'SELECT id, name, email, role FROM users WHERE active=1 ORDER BY role, name') });
+  if (path === '/api/calls' && M === 'POST') {
+    const b = await body(req);
+    const c = await first(env, 'SELECT * FROM customers WHERE id=?', num(b.customer_id));
+    if (!c) return err('לקוח לא נמצא', 404);
+    if (!String(b.title || '').trim()) return err('יש להזין נושא לקריאה');
+    let deviceId = num(b.device_id);
+    if (deviceId) { const d = await first(env, 'SELECT id FROM devices WHERE id=? AND customer_id=?', deviceId, c.id); if (!d) deviceId = null; }
+    let assignee = num(b.assigned_to);
+    if (assignee && !(await first(env, 'SELECT id FROM users WHERE id=? AND active=1', assignee))) return err('הטכנאי לא נמצא');
+    const r = await run(env,
+      `INSERT INTO service_calls(customer_id,device_id,title,description,priority,status,assigned_to,created_by,created_at,source) VALUES(?,?,?,?,?,'open',?,?,?,'console')`,
+      c.id, deviceId, str(b.title.trim(), 120), str(b.description, 1000), b.priority === 'urgent' ? 'urgent' : 'normal', assignee, user.id, now());
+    const id = r.meta.last_row_id;
+    if (assignee && assignee !== user.id) ctx.waitUntil(notifyUsers(env, [assignee], { title: `שויכה אליך קריאה – ${c.name}`, body: String(b.title).trim(), url: '/#/calls' }).catch(() => {}));
+    return J({ id });
+  }
+  if ((m = path.match(/^\/api\/calls\/(\d+)\/photos\/(\d+)$/)) && M === 'GET') {
+    const ph = await first(env, 'SELECT mime, data FROM call_photos WHERE id=? AND call_id=?', +m[2], +m[1]);
+    if (!ph) return err('התמונה נמחקה', 404);
+    return new Response(ph.data instanceof ArrayBuffer ? ph.data : new Uint8Array(ph.data), { headers: { 'content-type': ph.mime, 'cache-control': 'private, max-age=86400', 'x-content-type-options': 'nosniff', 'content-security-policy': "default-src 'none'" } });
+  }
+  if ((m = path.match(/^\/api\/calls\/(\d+)(?:\/(accept|close|cancel))?$/))) {
+    const call = await first(env, 'SELECT * FROM service_calls WHERE id=?', +m[1]);
+    if (!call) return err('לא נמצא', 404);
+    const action = m[2];
+    if (!action && M === 'GET') return J({ call: await first(env, `${CALL_SELECT} WHERE s.id=?`, call.id) });
+    if (!action && M === 'PUT') {
+      if (!['open', 'accepted'].includes(call.status)) return err('הקריאה כבר סגורה');
+      const b = await body(req);
+      const assignee = b.assigned_to !== undefined ? num(b.assigned_to) : call.assigned_to;
+      if (assignee && !(await first(env, 'SELECT id FROM users WHERE id=? AND active=1', assignee))) return err('הטכנאי לא נמצא');
+      await run(env, 'UPDATE service_calls SET title=?, description=?, priority=?, assigned_to=?, status=?, accepted_at=? WHERE id=?',
+        str(b.title, 120) || call.title, b.description !== undefined ? str(b.description, 1000) : call.description, b.priority === 'urgent' ? 'urgent' : 'normal', assignee,
+        assignee !== call.assigned_to ? 'open' : call.status, assignee !== call.assigned_to ? null : call.accepted_at, call.id);
+      if (assignee && assignee !== call.assigned_to && assignee !== user.id) {
+        const cust = await first(env, 'SELECT name FROM customers WHERE id=?', call.customer_id);
+        ctx.waitUntil(notifyUsers(env, [assignee], { title: `שויכה אליך קריאה – ${cust?.name || ''}`, body: call.title, url: '/#/calls' }).catch(() => {}));
+      }
+      return J({ ok: true });
+    }
+    if (action === 'accept' && M === 'POST') {
+      if (call.status !== 'open') return err('הקריאה כבר טופלה');
+      await run(env, `UPDATE service_calls SET status='accepted', accepted_at=?, assigned_to=COALESCE(assigned_to, ?) WHERE id=?`, now(), user.id, call.id);
+      return J({ ok: true });
+    }
+    if (action === 'close' && M === 'POST') {
+      if (!['open', 'accepted'].includes(call.status)) return err('הקריאה כבר סגורה');
+      const b = await body(req);
+      if (!String(b.actions || '').trim()) return err('יש לפרט מה בוצע');
+      await run(env, `UPDATE service_calls SET status='done', closed_at=?, closed_by=?, actions=?, assigned_to=COALESCE(assigned_to, ?) WHERE id=?`, now(), user.id, str(b.actions.trim(), 2000), user.id, call.id);
+      return J({ ok: true });
+    }
+    if (action === 'cancel' && M === 'POST') {
+      if (!['open', 'accepted'].includes(call.status)) return err('הקריאה כבר סגורה');
+      const b = await body(req);
+      await run(env, `UPDATE service_calls SET status='cancelled', closed_at=?, closed_by=?, actions=? WHERE id=?`, now(), user.id, str(b.reason, 300) || 'בוטלה', call.id);
+      await audit(env, req, user, 'call_cancelled', call.title);
+      return J({ ok: true });
+    }
+  }
+  // ----- web push to the console / phone -----
+  if (M === 'GET' && path === '/api/push/key') return J({ key: (await vapidKeys(env)).pub });
+  if (M === 'POST' && path === '/api/push/subscribe') {
+    const b = await body(req);
+    if (!b.endpoint || !/^https:\/\//.test(b.endpoint)) return err('invalid');
+    await run(env, 'INSERT INTO push_subs(user_id,endpoint,created_at) VALUES(?,?,?) ON CONFLICT(endpoint) DO UPDATE SET user_id=excluded.user_id', user.id, b.endpoint, now());
+    return J({ ok: true });
+  }
+  if (M === 'POST' && path === '/api/push/test') {
+    const subs = await all(env, 'SELECT endpoint FROM push_subs WHERE user_id=?', user.id);
+    await run(env, 'INSERT INTO notifications(user_id,title,body,url,created_at) VALUES(?,?,?,?,?)', user.id, 'MiroDesk', 'התרעת בדיקה – ההתרעות עובדות ✔', '/#/calls', now());
+    const res = await Promise.all(subs.map((x) => sendPush(env, x.endpoint).catch((e) => e.message)));
+    return J({ ok: true, sent: res });
+  }
+  if (M === 'GET' && path === '/api/notifications/latest') {
+    const n = await first(env, 'SELECT * FROM notifications WHERE user_id=? AND seen=0 AND created_at>? ORDER BY id DESC LIMIT 1', user.id, now() - 3600);
+    if (n) await run(env, 'UPDATE notifications SET seen=1 WHERE user_id=? AND id<=?', user.id, n.id);
+    return J({ note: n });
+  }
+
   if ((m = path.match(/^\/api\/customers\/(\d+)$/))) {
     const c = await first(env, 'SELECT * FROM customers WHERE id=?', +m[1]);
     if (!c) return err('הלקוח לא נמצא', 404);
     if (M === 'GET') {
       const devices = await all(env, 'SELECT * FROM devices WHERE customer_id=? AND revoked=0 ORDER BY COALESCE(label,hostname)', c.id);
       const alerts = await all(env, `SELECT a.*, d.hostname, d.label FROM alerts a JOIN devices d ON d.id=a.device_id WHERE a.customer_id=? AND a.resolved_at IS NULL ORDER BY a.started_at DESC`, c.id);
-      return J({ customer: { ...c, install_url: `${origin}/i/${c.enroll_code}`, policy: customerPolicy(c) }, devices: devices.map(pubDevice), alerts, cats: CAT_KEYS });
+      const calls = await all(env, `${CALL_SELECT} WHERE s.customer_id=? ORDER BY s.created_at DESC LIMIT 200`, c.id);
+      return J({ customer: { ...c, install_url: `${origin}/i/${c.enroll_code}`, report_url: `${origin}/r/${await ensureReportToken(env, c)}`, policy: customerPolicy(c) }, devices: devices.map(pubDevice), alerts, calls, cats: CAT_KEYS });
     }
     if (M === 'PUT') {
       const b = await body(req);

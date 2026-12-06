@@ -101,6 +101,9 @@ namespace MiroDesk
             state.CloudOk = true; state.Revoked = false; state.Error = ""; state.LastContact = Util.Now();
             pollSeconds = Math.Max(60, Json.Int(r, "poll_seconds", 300));
             state.Label = Json.Str(r, "label");
+            var ru = Json.Str(r, "report_url");
+            if (ru.StartsWith("https://") || ru.StartsWith("http://")) state.ReportUrl = ru;
+            state.SupportPhone = Json.Str(Json.Sub(r, "support"), "phone");
             inventoryHours = Math.Max(1, Json.Int(r, "inventory_hours", 6));
             if (Json.Bool(r, "need_inventory")) inventoryNow = true;
 

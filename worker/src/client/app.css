@@ -209,3 +209,4 @@ td.wrap{white-space:normal;min-width:220px}
 .opt.bad.on{border-color:#DC2626;background:#FEF2F2;box-shadow:0 0 0 1px #DC2626 inset}
 .cats{display:flex;flex-wrap:wrap;gap:6px 18px;margin-bottom:10px}
 textarea{width:100%;box-sizing:border-box;border:1px solid #D3DBE7;border-radius:10px;padding:8px 10px;font:13px/1.5 ui-monospace,Consolas,monospace;resize:vertical}
+.cphotos{display:inline-flex;gap:8px;flex-wrap:wrap;margin:6px 0}.cphotos img{width:84px;height:84px;object-fit:cover;border-radius:10px;border:1px solid var(--line);display:block}

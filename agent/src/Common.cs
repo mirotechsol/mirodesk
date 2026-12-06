@@ -73,6 +73,8 @@ namespace MiroDesk
         public string Lock = "off";     // internet lock actually applied
         public bool Protected;          // uninstall protection active
         public string PolicyError = "";
+        public string ReportUrl = "";   // service-call page for this computer (tray: פתיחת קריאה)
+        public string SupportPhone = "";
         public static AgentState Load()
         {
             try { return Json.Parse<AgentState>(File.ReadAllText(Paths.State)) ?? new AgentState(); }

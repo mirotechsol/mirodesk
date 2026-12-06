@@ -39,6 +39,9 @@ const ICONS = {
   disk: 'M22 12H2M5.5 5h13L22 12v6a2 2 0 0 1-2 2H4a2 2 0 0 1-2-2v-6zM6 16h.01M10 16h.01', net: 'M5 12.6a10 10 0 0 1 14 0M8.5 16.1a5 5 0 0 1 7 0M2 8.8a15 15 0 0 1 20 0M12 20h.01',
   board: 'M3 3h18v18H3zM7 7h4v4H7zM15 7h2M15 11h2M7 15h10', screen: 'M2 3h20v14H2zM8 21h8M12 17v4', battery: 'M1 7h18v10H1zM23 11v2M5 10v4', gpu: 'M2 6h20v12H2zM6 18v3M10 18v3M7 12a2 2 0 1 0 4 0 2 2 0 0 0-4 0M14 10h4v4h-4z',
   wa: 'M3 21l1.7-5A8.5 8.5 0 1 1 8 19.4zM9 9.5c0 3 2.5 5.5 5.5 5.5l1.3-1.3-2-1-1 .8a4 4 0 0 1-2.3-2.3l.8-1-1-2z', mail: 'M4 4h16v16H4zM22 6l-10 7L2 6',
+  calls: 'M14.7 6.3a4 4 0 0 0-5.4 5.4L3 18l3 3 6.3-6.3a4 4 0 0 0 5.4-5.4l-2.5 2.5-2.5-2.5z', phone: 'M22 16.9v3a2 2 0 0 1-2.2 2 19.8 19.8 0 0 1-8.6-3.1 19.5 19.5 0 0 1-6-6A19.8 19.8 0 0 1 2.1 4.2 2 2 0 0 1 4.1 2h3a2 2 0 0 1 2 1.7c.1.9.4 1.8.7 2.7a2 2 0 0 1-.5 2.1L8 9.8a16 16 0 0 0 6 6l1.3-1.3a2 2 0 0 1 2.1-.4c.9.3 1.8.6 2.7.7a2 2 0 0 1 1.7 2z',
+  user: 'M20 21v-2a4 4 0 0 0-4-4H8a4 4 0 0 0-4 4v2M12 11a4 4 0 1 0 0-8 4 4 0 0 0 0 8z', note: 'M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8zM14 2v6h6M16 13H8M16 17H8', pin: 'M21 10c0 7-9 13-9 13s-9-6-9-13a9 9 0 0 1 18 0zM12 13a3 3 0 1 0 0-6 3 3 0 0 0 0 6z',
+  hand: 'M18 11V6a2 2 0 0 0-4 0M14 10V4a2 2 0 0 0-4 0v2M10 10.5V6a2 2 0 0 0-4 0v8M18 8a2 2 0 1 1 4 0v6a8 8 0 0 1-8 8h-2c-2.8 0-4.5-.9-6-2.4l-3.6-3.6a2 2 0 0 1 2.8-2.8L7 15', check: 'M20 6L9 17l-5-5', mobile: 'M5 2h14v20H5zM12 18h.01',
   plus: 'M12 5v14M5 12h14', search: 'M11 19a8 8 0 1 0 0-16 8 8 0 0 0 0 16zM21 21l-4.3-4.3', lock: 'M5 11h14v10H5zM8 11V7a4 4 0 0 1 8 0v4',
 };
 const I = (name, size = 18) => `<svg class="ic" width="${size}" height="${size}" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="${ICONS[name] || ''}"/></svg>`;
@@ -138,6 +141,7 @@ function shell(active) {
           ${navItem('dash', '/', 'dash', 'לוח בקרה')}
           ${navItem('customers', '/customers', 'customers', 'לקוחות')}
           ${navItem('devices', '/devices', 'devices', 'מחשבים')}
+          ${navItem('calls', '/calls', 'calls', 'קריאות שירות')}
           ${navItem('alerts', '/alerts', 'alerts', 'התראות')}
           ${navItem('software', '/software', 'software', 'חיפוש תוכנות')}
           <div class="sep">חשבון</div>
@@ -158,6 +162,7 @@ function shell(active) {
   $('#secb').innerHTML = ME.user.role === 'admin' && !ME.user.totp
     ? `<div class="banner">${I('lock')} מומלץ מאוד להפעיל אימות דו-שלבי לחשבון המנהל – יש לו גישת שליטה מרחוק לכל המחשבים. <a href="#/settings">להפעלה</a></div>` : '';
   refreshAlertBadge();
+  refreshCallsBadge();
 }
 async function refreshAlertBadge() {
   try {
@@ -168,6 +173,17 @@ async function refreshAlertBadge() {
     if (!kpi.alerts) { if (b) b.remove(); return; }
     if (!b) { b = document.createElement('span'); b.className = 'badge'; a.appendChild(b); }
     b.textContent = kpi.alerts;
+  } catch {}
+}
+async function refreshCallsBadge() {
+  try {
+    const { calls } = await api('/api/calls?status=active');
+    const a = $('.nav a[data-k="calls"]');
+    if (!a) return;
+    let b = $('.badge', a);
+    if (!calls.length) { if (b) b.remove(); return; }
+    if (!b) { b = document.createElement('span'); b.className = 'badge'; a.appendChild(b); }
+    b.textContent = calls.length;
   } catch {}
 }
 const top = (title, actions = '') => `<div class="top"><h1>${title}</h1><div class="btns">${actions}</div></div>`;
@@ -472,7 +488,7 @@ on(/^\/customers$/, async (m, q, main) => {
 
 on(/^\/customers\/(\d+)$/, async (m, q, main) => {
   const load = async () => {
-    const { customer: c, devices, alerts, cats } = await api(`/api/customers/${m[1]}`);
+    const { customer: c, devices, alerts, calls, cats } = await api(`/api/customers/${m[1]}`);
     const waText = encodeURIComponent(`שלום ${c.contact || ''},\nלהתקנת תוכנת התמיכה והניהול של ${ME.brand.company || 'Mirotech'} במחשב:\n${c.install_url}`);
     main.innerHTML = top(esc(c.name), `<button class="btn sec" id="edit">${I('edit')} עריכה</button>${ME.user.role === 'admin' ? `<button class="btn bad" id="del">${I('trash')}</button>` : ''}`) + `
       <div class="card"><h2>${I('link')} קישור התקנה למחשבי הלקוח</h2>
@@ -489,6 +505,8 @@ on(/^\/customers\/(\d+)$/, async (m, q, main) => {
         <p class="small muted" style="margin:10px 0 0">חל על כל מחשבי הלקוח. אפשר לשנות מחשב בודד מעמוד המחשב (לשונית "סינון והגנה") או בקליק ימני.</p></div>
       <div class="card"><h2>${I('devices')} מחשבים (${devices.length})</h2><div id="dv">${devicesTable(devices, false)}</div></div>
       <div class="card"><h2>${I('alerts')} התראות פתוחות</h2>${alertsTable(alerts, false)}</div>
+      <div class="card"><h2>${I('calls')} קריאות שירות<span class="sp" style="flex:1"></span><button class="btn sm" id="newcall">${I('plus', 15)} פתח קריאה</button></h2>${callsSection(calls)}
+        <p class="small muted" style="margin:10px 0 0">משתמשים פותחים קריאה מהאייקון ליד השעון. אפשר גם לשלוח להם את הקישור: <a href="${esc(c.report_url)}" target="_blank" rel="noopener" dir="ltr">${esc(c.report_url)}</a></p></div>
       <div class="card"><h2>פרטים וסימן מים</h2><div class="specs">
         <div><span>איש קשר</span><b>${esc(c.contact || '—')}</b></div><div><span>טלפון</span><b>${esc(c.phone || '—')}</b></div>
         <div><span>מייל</span><b>${esc(c.email || '—')}</b></div><div><span>כתובת</span><b>${esc(c.address || '—')}</b></div>
@@ -498,6 +516,8 @@ on(/^\/customers\/(\d+)$/, async (m, q, main) => {
     $('#pol').onclick = () => policyModal(`מדיניות – ${c.name}`, c.policy, cats, async (p) => { await api(`/api/customers/${c.id}/policy`, { method: 'PUT', body: p }); load(); });
     bindDevices($('#dv'), devices, load);
     bindAlerts(main, load);
+    bindCalls(main);
+    $('#newcall').onclick = () => callDialog({ customer_id: c.id });
     $('#edit').onclick = () => modal('עריכת לקוח', customerForm(c), async (bg) => { await api(`/api/customers/${c.id}`, { method: 'PUT', body: form(bg) }); load(); });
     const nc = $('#nc');
     if (nc) nc.onclick = async () => { if (await confirmBox('ליצור קישור חדש? הקישור הישן יפסיק לעבוד להתקנות חדשות (מחשבים שכבר מותקנים ממשיכים לעבוד).')) { await api(`/api/customers/${c.id}/new-code`, { method: 'POST' }); load(); } };
@@ -615,6 +635,130 @@ on(/^\/devices\/(\d+)$/, async (m, q, main) => {
 }, { nav: 'devices' });
 
 // ---------- alerts ----------
+
+// ---------- service calls (same as OmniPrint) ----------
+const CALL_ST = { open: ['פתוחה', 'warning'], accepted: ['בטיפול', 'blue'], done: ['בוצעה', 'ok'], cancelled: ['בוטלה', ''] };
+const CALL_SRC = { tray: 'נפתחה מהמחשב', web: 'נפתחה ע״י הלקוח' };
+const QUICK_ACTIONS = ['טופל בשליטה מרחוק', 'הותקנה / עודכנה תוכנה', 'הוסר וירוס / ניקוי', 'תוקנה הגדרת רשת', 'הוגדר מייל', 'הוגדרה מדפסת', 'הוחלף רכיב', 'הדרכת משתמש'];
+async function callDialog(pre = {}) {
+  const [{ customers }, { users }] = await Promise.all([api('/api/customers'), api('/api/calls/assignees')]);
+  const bg = modal('קריאת שירות חדשה', `
+    <div class="f"><label>לקוח</label><select name="customer_id">${customers.map((c) => `<option value="${c.id}" ${String(c.id) === String(pre.customer_id) ? 'selected' : ''}>${esc(c.name)}</option>`).join('')}</select></div>
+    <div class="f"><label>מחשב (לא חובה)</label><select name="device_id"><option value="">— כללי —</option></select></div>
+    <div class="f"><label>נושא</label><input name="title" value="${esc(pre.title || '')}" placeholder="למשל: אין אינטרנט בעמדת הקבלה" required></div>
+    <div class="f"><label>פרטים</label><input name="description" placeholder="איש קשר, שעות, הערות…"></div>
+    <div class="row"><div class="f"><label>דחיפות</label><select name="priority"><option value="normal">רגילה</option><option value="urgent">דחופה</option></select></div>
+    <div class="f"><label>טכנאי</label><select name="assigned_to"><option value="">— ללא שיוך —</option>${users.map((u) => `<option value="${u.id}">${esc(u.name || u.email)}${u.id === ME.user.id ? ' (אני)' : ''}</option>`).join('')}</select></div></div>
+    <p class="small muted">הטכנאי יקבל התרעה לטלפון עם פרטי הקריאה.</p>`, async (b) => {
+    const f = form(b);
+    if (!f.title) { toast('יש להזין נושא', true); return false; }
+    await api('/api/calls', { method: 'POST', body: f });
+    toast('הקריאה נפתחה'); route();
+  }, 'פתיחת קריאה');
+  const csel = $('[name="customer_id"]', bg), dsel = $('[name="device_id"]', bg);
+  const loadDevices = async () => {
+    try {
+      const { devices } = await api('/api/customers/' + csel.value);
+      dsel.innerHTML = '<option value="">— כללי —</option>' + devices.map((x) => `<option value="${x.id}" ${String(x.id) === String(pre.device_id) ? 'selected' : ''}>${devName(x)}${x.local_ip ? ' · ' + esc(x.local_ip) : ''}</option>`).join('');
+    } catch {}
+  };
+  csel.onchange = loadDevices;
+  if (csel.value) loadDevices();
+}
+function closeCallDialog(call) {
+  const bg = modal(`סגירת קריאה – ${esc(call.customer || '')}`, `
+    <p class="small muted">${esc(call.title)}${call.device_label || call.hostname ? ' · ' + esc(call.device_label || call.hostname) : ''}</p>
+    <div class="f"><label>מה בוצע?</label><textarea name="actions" required></textarea></div>
+    <div class="btns" style="margin-bottom:10px">${QUICK_ACTIONS.map((q) => `<button type="button" class="btn sm sec" data-q="${esc(q)}">${esc(q)}</button>`).join('')}</div>`, async (b) => {
+    const f = form(b);
+    if (!f.actions) { toast('יש לפרט מה בוצע', true); return false; }
+    await api(`/api/calls/${call.id}/close`, { method: 'POST', body: f });
+    toast('הקריאה נסגרה ונשמרה בהיסטוריה'); route();
+  }, 'סגירת קריאה');
+  const ta = $('[name="actions"]', bg);
+  $$('[data-q]', bg).forEach((x) => (x.onclick = () => { ta.value = (ta.value.trim() ? ta.value.trim() + '\n' : '') + x.dataset.q; ta.focus(); }));
+}
+async function editCallDialog(call) {
+  const { users } = await api('/api/calls/assignees');
+  modal('עריכת קריאה', `<div class="f"><label>נושא</label><input name="title" value="${esc(call.title)}"></div>
+    <div class="f"><label>פרטים</label><input name="description" value="${esc(call.description || '')}"></div>
+    <div class="row"><div class="f"><label>דחיפות</label><select name="priority"><option value="normal">רגילה</option><option value="urgent" ${call.priority === 'urgent' ? 'selected' : ''}>דחופה</option></select></div>
+    <div class="f"><label>טכנאי</label><select name="assigned_to"><option value="">— ללא שיוך —</option>${users.map((u) => `<option value="${u.id}" ${u.id === call.assigned_to ? 'selected' : ''}>${esc(u.name || u.email)}</option>`).join('')}</select></div></div>`, async (b) => {
+    await api('/api/calls/' + call.id, { method: 'PUT', body: form(b) }); toast('נשמר'); route();
+  });
+}
+function callCard(c, withCustomer = true) {
+  const [stText, stCls] = CALL_ST[c.status] || [c.status, ''];
+  const dev = c.device_label || c.hostname;
+  return `<div class="card callc" style="margin-bottom:10px;border-inline-start:4px solid ${c.priority === 'urgent' ? 'var(--bad)' : 'var(--pri)'}">
+    <div style="display:flex;gap:10px;align-items:center;flex-wrap:wrap">
+      <b style="font-size:16px">${esc(c.title)}</b>${c.priority === 'urgent' ? '<span class="tag critical">דחוף</span>' : ''}${CALL_SRC[c.source] ? `<span class="tag blue">${CALL_SRC[c.source]}</span>` : ''}<span class="tag ${stCls}">${stText}</span>
+      <span class="sp" style="flex:1"></span><span class="small muted">#${c.id} · נפתחה ${ago(c.created_at)}</span></div>
+    <div class="small" style="margin:8px 0;line-height:1.9">
+      ${withCustomer ? `${I('customers', 14)} <a href="#/customers/${c.customer_id}"><b>${esc(c.customer)}</b></a>${c.address ? ' · ' + I('pin', 14) + ' ' + esc(c.address) : ''}${c.customer_phone ? ` · ${I('phone', 14)} <a href="tel:${esc(c.customer_phone)}">${esc(c.customer_phone)}</a>` : ''}${c.contact ? ' · ' + esc(c.contact) : ''}<br>` : ''}
+      ${dev ? `${I('devices', 14)} ${c.device_id ? `<a href="#/devices/${c.device_id}">${esc(dev)}</a>` : esc(dev)} ${c.ip ? '· ' + esc(c.ip) : ''}<br>` : ''}
+      ${c.description ? `<span style="white-space:pre-line">${I('note', 14)} ${esc(c.description)}</span><br>` : ''}
+      ${c.photo_ids ? `<span class="cphotos">${String(c.photo_ids).split(',').map((pid) => `<a href="/api/calls/${c.id}/photos/${+pid}" target="_blank" rel="noopener" title="פתיחת התמונה"><img src="/api/calls/${c.id}/photos/${+pid}" alt="תמונה מהלקוח" loading="lazy"></a>`).join('')}</span><br>` : ''}
+      ${c.reporter_phone ? `${I('phone', 14)} מדווח: <a href="tel:${esc(c.reporter_phone)}">${esc(c.reporter_phone)}</a><br>` : ''}
+      ${I('user', 14)} ${c.tech_name ? esc(c.tech_name) : '<span class="muted">לא שויך</span>'}${c.accepted_at ? ` · התקבלה ${ago(c.accepted_at)}` : ''}</div>
+    <div class="btns">
+      ${c.device_id && c.rd_id ? `<button class="btn sm" data-rc="${c.device_id}">${I('remote', 15)} שליטה מרחוק</button>` : ''}
+      ${c.status === 'open' ? `<button class="btn sm sec" data-accept="${c.id}">${I('hand', 15)} קיבלתי – בטיפול</button>` : ''}
+      <button class="btn sm" data-close="${c.id}">${I('check', 15)} סגירת קריאה</button>
+      <button class="btn sm sec" data-editcall="${c.id}">עריכה / שיוך</button><button class="btn sm bad" data-cancel="${c.id}">ביטול</button>
+    </div></div>`;
+}
+function callsSection(calls) {
+  const active = calls.filter((c) => c.status === 'open' || c.status === 'accepted');
+  const done = calls.filter((c) => c.status === 'done' || c.status === 'cancelled');
+  window.__calls = calls;
+  return `${active.length ? active.map((c) => callCard(c, false)).join('') : '<div class="muted small" style="margin-bottom:10px">אין קריאות פתוחות</div>'}
+    <h3 style="font-size:14px;margin:16px 0 8px">היסטוריית קריאות (${done.length})</h3>
+    ${done.length ? `<div class="tw"><table><thead><tr><th>נפתחה</th><th>נסגרה</th><th>נושא</th><th>מחשב</th><th>טכנאי</th><th>מה בוצע</th><th>סטטוס</th></tr></thead><tbody>
+    ${done.map((c) => `<tr><td class="small">${dt(c.created_at)}</td><td class="small">${dt(c.closed_at)}</td><td>${esc(c.title)}</td><td class="small">${esc(c.device_label || c.hostname || '—')}</td>
+      <td>${esc(c.tech_name || '—')}</td><td style="white-space:pre-line;min-width:220px">${esc(c.actions || '')}</td>
+      <td><span class="tag ${CALL_ST[c.status][1]}">${CALL_ST[c.status][0]}</span></td></tr>`).join('')}</tbody></table></div>` : '<div class="empty">אין עדיין קריאות שנסגרו</div>'}`;
+}
+function bindCalls(root) {
+  const find = (id) => (window.__calls || []).find((c) => String(c.id) === String(id));
+  $$('[data-rc]', root).forEach((b) => (b.onclick = () => remoteControl(+b.dataset.rc)));
+  $$('[data-accept]', root).forEach((b) => (b.onclick = async () => { try { await api(`/api/calls/${b.dataset.accept}/accept`, { method: 'POST' }); toast('סומן בטיפול'); route(); } catch (e) { fail(e); } }));
+  $$('[data-close]', root).forEach((b) => (b.onclick = () => closeCallDialog(find(b.dataset.close))));
+  $$('[data-editcall]', root).forEach((b) => (b.onclick = () => editCallDialog(find(b.dataset.editcall))));
+  $$('[data-cancel]', root).forEach((b) => (b.onclick = () => {
+    modal('ביטול קריאה', '<div class="f"><label>סיבה</label><input name="reason" placeholder="למשל: הלקוח פתר בעצמו"></div>', async (bg) => {
+      await api(`/api/calls/${b.dataset.cancel}/cancel`, { method: 'POST', body: form(bg) }); route();
+    }, 'ביטול הקריאה');
+  }));
+}
+on(/^\/calls$/, async (m, q, main) => {
+  const tab = q.get('tab') || 'active';
+  const { calls } = await api('/api/calls?status=' + tab);
+  window.__calls = calls;
+  main.innerHTML = top('קריאות שירות', `<button class="btn" id="newcall">${I('plus')} קריאה חדשה</button>`) + `
+    <div class="btns" style="margin-bottom:14px"><a class="btn ${tab === 'active' ? '' : 'sec'}" href="#/calls">פתוחות</a><a class="btn ${tab === 'done' ? '' : 'sec'}" href="#/calls?tab=done">סגורות</a></div>
+    ${tab === 'active'
+      ? (calls.length ? calls.map((c) => callCard(c)).join('') : `<div class="card empty">אין קריאות פתוחות. משתמשים פותחים קריאה מהאייקון של MiroDesk ליד השעון, ואתה מקבל התרעה לטלפון.</div>`)
+      : `<div class="card"><div class="tw"><table><thead><tr><th>נסגרה</th><th>לקוח</th><th>נושא</th><th>מחשב</th><th>טכנאי</th><th>מה בוצע</th><th>סטטוס</th></tr></thead><tbody>
+        ${calls.map((c) => `<tr><td class="small">${dt(c.closed_at)}</td><td><a href="#/customers/${c.customer_id}">${esc(c.customer)}</a></td><td>${esc(c.title)}</td><td class="small">${esc(c.device_label || c.hostname || '—')}</td><td>${esc(c.tech_name || '—')}</td><td style="white-space:pre-line;min-width:220px">${esc(c.actions || '')}</td><td><span class="tag ${CALL_ST[c.status][1]}">${CALL_ST[c.status][0]}</span></td></tr>`).join('') || '<tr><td colspan="7" class="empty">אין קריאות סגורות</td></tr>'}
+        </tbody></table></div></div>`}`;
+  $('#newcall').onclick = () => callDialog({});
+  bindCalls(main);
+}, { nav: 'calls' });
+async function enablePush() {
+  if (!('serviceWorker' in navigator) || !('PushManager' in window)) throw new Error('הדפדפן לא תומך בהתרעות. באייפון: פתח בספארי ← שתף ← "הוסף למסך הבית", ופתח מהאייקון.');
+  const perm = await Notification.requestPermission();
+  if (perm !== 'granted') throw new Error('ההרשאה להתרעות נדחתה');
+  const reg = await navigator.serviceWorker.ready;
+  const { key } = await api('/api/push/key');
+  let sub = await reg.pushManager.getSubscription();
+  if (!sub) {
+    const raw = atob(key.replace(/-/g, '+').replace(/_/g, '/') + '==='.slice((key.length + 3) % 4));
+    sub = await reg.pushManager.subscribe({ userVisibleOnly: true, applicationServerKey: Uint8Array.from(raw, (c) => c.charCodeAt(0)) });
+  }
+  await api('/api/push/subscribe', { method: 'POST', body: { endpoint: sub.endpoint } });
+}
+
 on(/^\/alerts$/, async (m, q, main) => {
   const resolved = q.get('resolved') === '1';
   const { alerts } = await api('/api/alerts' + (resolved ? '?resolved=1' : ''));
@@ -672,6 +816,9 @@ on(/^\/settings$/, async (m, q, main) => {
   const admin = ME.user.role === 'admin';
   const dis = admin ? '' : 'disabled';
   main.innerHTML = top('הגדרות') + `
+    <div class="card"><h2>${I('mobile')} התרעות לטלפון על קריאות חדשות</h2>
+      <p class="small muted">התקן את הקונסול כאפליקציה: באנדרואיד – תפריט כרום ← "התקן אפליקציה". באייפון – ספארי ← שתף ← "הוסף למסך הבית". אחר כך לחץ כאן מתוך האפליקציה (וגם במחשב, בכרום):</p>
+      <div class="btns"><button class="btn" id="push">הפעל התרעות במכשיר הזה</button><button class="btn sec" id="ptest">שלח התרעת בדיקה</button></div></div>
     <div class="card"><h2>${I('screen')} מיתוג וסימן מים</h2>
       <div class="grid g2"><div>
         <div class="f"><label>שם החברה בסימן המים</label><input name="wm_company" value="${esc(s.wm_company)}" ${dis}></div>
@@ -705,6 +852,8 @@ on(/^\/settings$/, async (m, q, main) => {
   const collect = () => form(main);
   const repaint = () => { $('#prev').innerHTML = wmPreview({ ...s, ...collect() }); };
   $$('[name=wm_company],[name=wm_phone]', main).forEach((el) => (el.oninput = repaint));
+  $('#push').onclick = async () => { try { await enablePush(); toast('ההתרעות הופעלו במכשיר הזה ✔'); } catch (e) { fail(e); } };
+  $('#ptest').onclick = async () => { try { const r = await api('/api/push/test', { method: 'POST' }); toast(r.sent.length ? 'נשלחה התרעת בדיקה' : 'אין מכשירים רשומים – הפעל התרעות קודם', !r.sent.length); } catch (e) { fail(e); } };
   const sv = $('#save');
   if (sv) sv.onclick = async () => { const b = collect(); delete b.code; try { await api('/api/settings', { method: 'POST', body: b }); ME = null; toast('נשמר'); route(); } catch (e) { fail(e); } };
   const au = $('#autoup');
@@ -737,5 +886,6 @@ on(/^\/settings$/, async (m, q, main) => {
   };
 }, { nav: 'settings' });
 
+if ('serviceWorker' in navigator) navigator.serviceWorker.register('/sw.js').catch(() => {});
 route();
 })();

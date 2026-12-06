@@ -25,11 +25,18 @@ namespace MiroDesk
             idItem = new ToolStripMenuItem("") { Enabled = false };
             netItem = new ToolStripMenuItem("") { Enabled = false, Visible = false };
             var menu = new ContextMenuStrip { RightToLeft = RightToLeft.Yes };
+            var callItem = new ToolStripMenuItem("פתיחת קריאת שירות", null, (s, e) => OpenCall()) { Font = new Font(SystemFonts.MenuFont, FontStyle.Bold) };
+            menu.Items.Add(callItem);
+            menu.Items.Add(new ToolStripSeparator());
             menu.Items.Add(statusItem);
             menu.Items.Add(idItem);
             menu.Items.Add(netItem);
             menu.Items.Add(new ToolStripSeparator());
             menu.Items.Add("העתקת מזהה התמיכה", null, (s, e) => { var id = AgentState.Load().RdId; if (!string.IsNullOrEmpty(id)) Clipboard.SetText(id); });
+            var widgetItem = new ToolStripMenuItem("הצגת ווידג'ט התמיכה על שולחן העבודה") { CheckOnClick = true };
+            widgetItem.Click += (s, e) => { WidgetHidden = !widgetItem.Checked; wmKey = ""; Refresh(); };
+            menu.Opening += (s, e) => { widgetItem.Checked = !WidgetHidden; callItem.Enabled = !string.IsNullOrEmpty(AgentState.Load().ReportUrl); };
+            menu.Items.Add(widgetItem);
             menu.Items.Add("פתיחת חלון התמיכה", null, (s, e) => { var exe = RustDeskHost.Exe; if (exe != null) Process.Start(exe); });
             icon = new NotifyIcon { Icon = MakeIcon(Color.Gray), Visible = true, Text = "MiroDesk", ContextMenuStrip = menu };
             icon.MouseClick += (s, e) => { if (e.Button == MouseButtons.Left) InfoPopup.Toggle(); };
@@ -76,7 +83,7 @@ namespace MiroDesk
 
         void ApplyWatermark(WatermarkConfig wm, AgentState st)
         {
-            var key = wm == null || !wm.enabled ? "off" : wm.Key() + "|" + st.RdId + "|" + st.Label + "|" + Util.LocalIPv4() + "|" + Screen.AllScreens.Length + "|" + File.GetLastWriteTimeUtc(Paths.Logo).Ticks;
+            var key = wm == null || !wm.enabled || WidgetHidden ? "off" : wm.Key() + "|" + st.RdId + "|" + st.Label + "|" + Util.LocalIPv4() + "|" + Screen.AllScreens.Length + "|" + File.GetLastWriteTimeUtc(Paths.Logo).Ticks;
             if (key == wmKey && windows.All(w => w.Healthy)) { foreach (var w in windows) w.Place(); return; }
             wmKey = key;
             Util.Log("tray: watermark " + (key == "off" ? "off" : "on, screens=" + Screen.AllScreens.Length));
@@ -107,6 +114,22 @@ namespace MiroDesk
                         MessageBoxDefaultButton.Button1, MessageBoxOptions.RtlReading | MessageBoxOptions.RightAlign);
                 }
             }
+        }
+
+        /// <summary>Opens the service-call page for this computer (like OmniPrint's "פתיחת קריאה"): the console gets a push.</summary>
+        public static void OpenCall()
+        {
+            var url = AgentState.Load().ReportUrl;
+            if (string.IsNullOrEmpty(url)) { MessageBox.Show("אין עדיין חיבור לשרת התמיכה. נסו שוב בעוד דקה.", "MiroDesk", MessageBoxButtons.OK, MessageBoxIcon.Warning, MessageBoxDefaultButton.Button1, MessageBoxOptions.RtlReading | MessageBoxOptions.RightAlign); return; }
+            try { Process.Start(new ProcessStartInfo(url) { UseShellExecute = true }); }
+            catch (Exception e) { Util.Log("open call: " + e.Message); }
+        }
+
+        /// <summary>The user's own choice (per Windows user) to hide the support widget / watermark.</summary>
+        public static bool WidgetHidden
+        {
+            get { try { using (var k = Registry.CurrentUser.OpenSubKey(@"Software\MiroDesk")) return k != null && (k.GetValue("HideWidget") as int? ?? 0) == 1; } catch { return false; } }
+            set { try { using (var k = Registry.CurrentUser.CreateSubKey(@"Software\MiroDesk")) k.SetValue("HideWidget", value ? 1 : 0, RegistryValueKind.DWord); } catch { } }
         }
 
         /// <summary>HKCU\Control Panel\NotifyIconSettings\*: IsPromoted=1 for MiroDesk.exe, only where the user never chose
