@@ -367,6 +367,7 @@ async function latestRelease(env) {
       // private repository: set a read-only GITHUB_TOKEN secret (fine-grained, Contents: read) in the Worker
       const gh = { 'user-agent': 'MiroDesk', accept: 'application/vnd.github+json', ...(env.GITHUB_TOKEN ? { authorization: `Bearer ${env.GITHUB_TOKEN}` } : {}) };
       const r = await fetch(`https://api.github.com/repos/${m[1]}/${m[2]}/releases/latest`, { headers: gh, signal: AbortSignal.timeout(4000) });
+      await setSetting(env, 'latest_error', r.ok ? '' : `GitHub ${r.status}${r.status === 404 || r.status === 401 ? (env.GITHUB_TOKEN ? ' – הטוקן לא תקין או בלי הרשאה למאגר' : ' – מאגר פרטי: חסר סוד GITHUB_TOKEN ב-Worker') : ''}`);
       if (r.ok) {
         const j = await r.json();
         const asset = (j.assets || []).find((a) => /_Setup\.exe$/i.test(a.name));
@@ -732,7 +733,7 @@ async function handle(req, env, ctx) {
         disk_warn_pct: s.disk_warn_pct, disk_crit_pct: s.disk_crit_pct, rd_server: env.RD_SERVER || s.rd_server || '', rd_key: env.RD_KEY || s.rd_key || '',
         rd_locked: !!env.RD_SERVER, installer_url: s.installer_url || '', has_logo: !!s.wm_logo, logo_ver: +(s.wm_logo_ver || 0), auto_update: s.auto_update !== '0' },
         update: await (async () => { const lr = await latestRelease(env); const vs = await all(env, 'SELECT agent_version AS v, COUNT(*) AS n FROM devices WHERE revoked=0 AND agent_version IS NOT NULL GROUP BY 1');
-          return { latest: lr.version, outdated: lr.version ? vs.filter((x) => verGt(lr.version, x.v)).reduce((a, x) => a + x.n, 0) : 0, versions: vs }; })() });
+          return { latest: lr.version, error: (await getSettings(env)).latest_error || '', outdated: lr.version ? vs.filter((x) => verGt(lr.version, x.v)).reduce((a, x) => a + x.n, 0) : 0, versions: vs }; })() });
     }
     if (M === 'POST') {
       const no = adminOnly(); if (no) return no;

@@ -693,7 +693,7 @@ on(/^\/settings$/, async (m, q, main) => {
       ${admin ? '<button class="btn" id="save">שמירה</button>' : ''}
     </div>
     <div class="card"><h2>${I('refresh')} עדכוני גרסה לסוכן</h2>
-      <div class="specs" style="margin-bottom:12px"><div><span>הגרסה האחרונה</span><b>${U.latest ? esc(U.latest) : 'לא נמצאה (צריך קישור GitHub Releases למעלה)'}</b></div>
+      <div class="specs" style="margin-bottom:12px"><div><span>הגרסה האחרונה</span><b>${U.latest ? esc(U.latest) : U.error ? `<span class="tag critical">${esc(U.error)}</span>` : 'לא נמצאה (צריך קישור GitHub Releases למעלה)'}</b></div>
         <div><span>מחשבים בגרסה ישנה</span><b>${U.latest ? fmt(U.outdated) : '—'}</b></div>
         <div><span>גרסאות מותקנות</span><b>${U.versions.length ? U.versions.map((v) => `${esc(v.v)} (${fmt(v.n)})`).join(' · ') : '—'}</b></div></div>
       <label class="chk"><input type="checkbox" id="autoup" ${s.auto_update ? 'checked' : ''} ${dis}> עדכון אוטומטי: המחשבים מתעדכנים בלילה (00:00–05:00), ומחשב שלא היה דלוק בלילה מתעדכן אחרי 3 ימים</label>
