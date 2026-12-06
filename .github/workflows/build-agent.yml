@@ -47,7 +47,7 @@ jobs:
         shell: pwsh
         run: |
           $server = '${{ vars.SERVER_URL }}'
-          if (-not $server) { Write-Error 'Set the repository variable SERVER_URL (the Worker address)'; exit 1 }
+          if (-not $server) { $server = 'https://mirodesk.mirotechsol.workers.dev' }   # override with the repository variable SERVER_URL
           & "${env:ProgramFiles(x86)}\Inno Setup 6\ISCC.exe" "/DServerUrl=$server" "/DAppVer=${{ env.APP_VER }}" installer\setup.iss
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 
