@@ -1,0 +1,8 @@
+/* Mirotech SafeView: everything starts blurred and is revealed once the classifier says it is fine */
+html:not(.msv-off) img:not([data-msv="ok"]),
+html:not(.msv-off) video:not([data-msv="ok"]),
+html:not(.msv-off) picture:not([data-msv="ok"]) > img:not([data-msv="ok"]) {
+  filter: blur(22px) !important;
+}
+html:not(.msv-off) [data-msv="bad"] { filter: blur(40px) grayscale(1) !important; }
+html:not(.msv-off) img[data-msv="ok"], html:not(.msv-off) video[data-msv="ok"] { transition: filter .15s ease-out; }

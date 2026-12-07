@@ -1,0 +1,7 @@
+{
+  "type": "object",
+  "properties": {
+    "enabled": { "title": "Blur inappropriate images and videos", "type": "boolean" },
+    "level": { "title": "normal | strict", "type": "string" }
+  }
+}

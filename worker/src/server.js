@@ -328,6 +328,7 @@ async function watermarkFor(env, dev, s, origin) {
 // ---------- policy: content filter, internet lock, uninstall protection ----------
 const FILTER_LEVELS = ['off', 'security', 'family', 'strict'];
 const LOCK_LEVELS = ['off', 'allow', 'full'];
+const IMG_LEVELS = ['off', 'normal', 'strict'];
 // built-in category lists (K9-style quick switches); the agent gets them expanded into the block list
 const CATS = {
   social: ['facebook.com', 'fbcdn.net', 'instagram.com', 'cdninstagram.com', 'tiktok.com', 'tiktokcdn.com', 'tiktokv.com', 'twitter.com', 'x.com', 'twimg.com', 'snapchat.com', 'sc-cdn.net', 'threads.net', 'pinterest.com', 'reddit.com', 'redd.it', 'linkedin.com', 'tumblr.com', 'vk.com'],
@@ -351,9 +352,10 @@ function normPolicy(p = {}) {
     lock: LOCK_LEVELS.includes(p.lock) ? p.lock : 'off',
     protect: bool(p.protect, true),
     ransom: bool(p.ransom, true),
+    img: IMG_LEVELS.includes(p.img) ? p.img : 'off',
   };
 }
-const customerPolicy = (c) => normPolicy({ filter: c?.pol_filter, safesearch: c?.pol_safesearch, cats: c?.pol_cats, block: c?.pol_block, allow: c?.pol_allow, lock: c?.pol_lock, protect: c?.pol_protect, ransom: c?.pol_ransom });
+const customerPolicy = (c) => normPolicy({ filter: c?.pol_filter, safesearch: c?.pol_safesearch, cats: c?.pol_cats, block: c?.pol_block, allow: c?.pol_allow, lock: c?.pol_lock, protect: c?.pol_protect, ransom: c?.pol_ransom, img: c?.pol_img });
 const jparse = (s, d = null) => { try { return s ? JSON.parse(s) : d; } catch { return d; } };
 // a PC may override single keys of its customer's policy (e.g. only the internet lock)
 const deviceOverride = (d) => { const o = jparse(d?.policy); return o && typeof o === 'object' ? o : null; };
@@ -366,7 +368,7 @@ function agentPolicy(env, dev, c, s, origin) {
   for (const a of p.allow) block.delete(a);
   return {
     filter: p.filter, safesearch: p.safesearch || p.filter === 'family' || p.filter === 'strict', block: [...block], allow: p.allow, lock: p.lock,
-    protect: p.protect, ransom: p.ransom, allow_uninstall: !p.protect || (dev.unlock_until || 0) > now(), secret: dev.uninst_secret || '',
+    protect: p.protect, ransom: p.ransom, img: p.img, ext_id: /^[a-p]{32}$/.test(s.ext_id || '') ? s.ext_id : '', allow_uninstall: !p.protect || (dev.unlock_until || 0) > now(), secret: dev.uninst_secret || '',
     mgmt: [hostOf(origin), hostOf(env.RD_SERVER || s.rd_server || '')].filter(Boolean),
   };
 }
@@ -1071,15 +1073,22 @@ async function handle(req, env, ctx) {
       const s = await cfg(env);
       return J({ settings: { wm_company: s.wm_company, wm_phone: s.wm_phone, poll_seconds: s.poll_seconds, inventory_hours: s.inventory_hours,
         disk_warn_pct: s.disk_warn_pct, disk_crit_pct: s.disk_crit_pct, rd_server: env.RD_SERVER || s.rd_server || '', rd_key: env.RD_KEY || s.rd_key || '',
-        rd_locked: !!env.RD_SERVER, installer_url: s.installer_url || '', has_logo: !!s.wm_logo, logo_ver: +(s.wm_logo_ver || 0), auto_update: s.auto_update !== '0' },
+        rd_locked: !!env.RD_SERVER, installer_url: s.installer_url || '', has_logo: !!s.wm_logo, logo_ver: +(s.wm_logo_ver || 0), auto_update: s.auto_update !== '0', ext_id: s.ext_id || '' },
         update: await (async () => { const lr = await latestRelease(env); const vs = await all(env, 'SELECT agent_version AS v, COUNT(*) AS n FROM devices WHERE revoked=0 AND agent_version IS NOT NULL GROUP BY 1');
           return { latest: lr.version, error: (await getSettings(env)).latest_error || '', outdated: lr.version ? vs.filter((x) => verGt(lr.version, x.v)).reduce((a, x) => a + x.n, 0) : 0, versions: vs }; })() });
     }
     if (M === 'POST') {
       const no = adminOnly(); if (no) return no;
       const b = await body(req);
+      const s0 = await getSettings(env);
       for (const k of ['wm_company', 'wm_phone', 'poll_seconds', 'inventory_hours', 'disk_warn_pct', 'disk_crit_pct', 'rd_server', 'rd_key', 'installer_url']) {
         if (b[k] !== undefined) await setSetting(env, k, String(b[k]).trim().slice(0, 300));
+      }
+      if (b.ext_id !== undefined) {
+        const id = String(b.ext_id).trim().toLowerCase();
+        if (id && !/^[a-p]{32}$/.test(id)) return err('מזהה התוסף צריך להיות 32 אותיות a-p, כמו שמופיע בחנות של Chrome');
+        await setSetting(env, 'ext_id', id);
+        if (id !== (s0.ext_id || '')) await run(env, 'UPDATE devices SET wake_at=? WHERE revoked=0', now());
       }
       if (b.auto_update !== undefined) await setSetting(env, 'auto_update', bool(b.auto_update, true) ? '1' : '0');
       if (b.installer_url !== undefined) await setSetting(env, 'latest_checked', '0');
@@ -1280,8 +1289,8 @@ async function handle(req, env, ctx) {
     const b = await body(req);
     const p = normPolicy({ ...customerPolicy(c), ...b });
     if (!p.protect && !isAdmin) return err('רק מנהל יכול לבטל הגנה מהסרה', 403);
-    await run(env, 'UPDATE customers SET pol_filter=?, pol_safesearch=?, pol_cats=?, pol_block=?, pol_allow=?, pol_lock=?, pol_protect=?, pol_ransom=? WHERE id=?',
-      p.filter, p.safesearch ? 1 : 0, p.cats.join(','), p.block.join('\n'), p.allow.join('\n'), p.lock, p.protect ? 1 : 0, p.ransom ? 1 : 0, c.id);
+    await run(env, 'UPDATE customers SET pol_filter=?, pol_safesearch=?, pol_cats=?, pol_block=?, pol_allow=?, pol_lock=?, pol_protect=?, pol_ransom=?, pol_img=? WHERE id=?',
+      p.filter, p.safesearch ? 1 : 0, p.cats.join(','), p.block.join('\n'), p.allow.join('\n'), p.lock, p.protect ? 1 : 0, p.ransom ? 1 : 0, p.img, c.id);
     await run(env, 'UPDATE devices SET wake_at=? WHERE customer_id=?', now(), c.id);
     await audit(env, req, user, 'policy_customer', c.name, { filter: p.filter, lock: p.lock, protect: p.protect, cats: p.cats, block: p.block.length, allow: p.allow.length });
     return J({ ok: true, policy: p });

@@ -14,7 +14,7 @@
   #define ServerUrl "https://desk.example.workers.dev"
 #endif
 #ifndef AppVer
-  #define AppVer "1.2.5"
+  #define AppVer "1.2.6"
 #endif
 
 [Setup]

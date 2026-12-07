@@ -24,10 +24,12 @@ namespace MiroDesk
         public string secret = "";
         public string[] mgmt = new string[0];
         public bool ransom = true;           // anti-ransomware (decoy files + isolation)
+        public string img = "off";           // browser image/video blurring (SafeView extension): off | normal | strict
+        public string ext_id = "";           // SafeView id in the Chrome Web Store (Chrome, Edge and Brave install it from there)
         public bool isolate;                 // local only: computer isolated after a ransomware hit
 
         public bool FilterActive { get { return filter != "off" || safesearch || block.Length > 0 || @lock != "off"; } }
-        public string Key() { return string.Join("|", filter, safesearch, @lock, protect, allow_uninstall, string.Join(",", block), string.Join(",", allow), string.Join(",", mgmt), ransom, isolate); }
+        public string Key() { return string.Join("|", filter, safesearch, @lock, protect, allow_uninstall, string.Join(",", block), string.Join(",", allow), string.Join(",", mgmt), ransom, isolate, img, ext_id); }
 
         public static PolicyConfig Load()
         {
@@ -44,6 +46,7 @@ namespace MiroDesk
                 filter = Json.Str(d, "filter"), safesearch = Json.Bool(d, "safesearch"), block = arr("block"), allow = arr("allow"),
                 @lock = Json.Str(d, "lock"), protect = Json.Bool(d, "protect"), allow_uninstall = Json.Bool(d, "allow_uninstall"),
                 secret = Json.Str(d, "secret"), mgmt = arr("mgmt"), ransom = !d.ContainsKey("ransom") || Json.Bool(d, "ransom"),
+                img = string.IsNullOrEmpty(Json.Str(d, "img")) ? "off" : Json.Str(d, "img"), ext_id = Json.Str(d, "ext_id"),
             };
         }
 
@@ -217,7 +220,7 @@ namespace MiroDesk
                 StopProxyAndRestoreDns(ps);
                 RemoveFirewall(ps);
                 Lockdown(false, null, ps);
-                RestoreRegistry(ps);
+                Browsers(p, ps);      // only the image-blurring extension, when it is on
                 return;
             }
             var rules = BuildRules(p, ps);
@@ -414,8 +417,18 @@ namespace MiroDesk
         static void Browsers(PolicyConfig p, PolicyState ps)
         {
             var want = new List<string[]>();     // key, name, value, kind (s|d)
+            var ext = p.img != "off" && System.Text.RegularExpressions.Regex.IsMatch(p.ext_id ?? "", "^[a-p]{32}$");
             foreach (var b in new[] { @"SOFTWARE\Policies\Google\Chrome", @"SOFTWARE\Policies\Microsoft\Edge", @"SOFTWARE\Policies\BraveSoftware\Brave" })
             {
+                if (ext)
+                {   // SafeView: installed by policy (the user can't remove it), settings read by the extension from managed storage
+                    want.Add(new[] { b + @"\ExtensionInstallForcelist", "7701", p.ext_id + ";https://clients2.google.com/service/update2/crx", "s" });
+                    want.Add(new[] { b + @"\3rdparty\extensions\" + p.ext_id + @"\policy", "enabled", "1", "d" });
+                    want.Add(new[] { b + @"\3rdparty\extensions\" + p.ext_id + @"\policy", "level", p.img == "strict" || p.filter == "strict" ? "strict" : "normal", "s" });
+                    // extensions don't run in private windows, so those are turned off while blurring is on
+                    if (p.filter != "strict") want.Add(new[] { b, b.Contains("Edge") ? "InPrivateModeAvailability" : "IncognitoModeAvailability", "1", "d" });
+                }
+                if (!p.FilterActive) continue;
                 want.Add(new[] { b, "DnsOverHttpsMode", "off", "s" });
                 want.Add(new[] { b, "BuiltInDnsClientEnabled", "0", "d" });
                 if (p.safesearch || p.filter == "family" || p.filter == "strict")
@@ -426,9 +439,11 @@ namespace MiroDesk
                 }
                 if (p.filter == "strict") want.Add(new[] { b, b.Contains("Edge") ? "InPrivateModeAvailability" : "IncognitoModeAvailability", "1", "d" });
             }
+            if (p.FilterActive) {
             want.Add(new[] { @"SOFTWARE\Policies\Mozilla\Firefox\DNSOverHTTPS", "Enabled", "0", "d" });
             want.Add(new[] { @"SOFTWARE\Policies\Mozilla\Firefox\DNSOverHTTPS", "Locked", "1", "d" });
             if (p.filter == "strict") want.Add(new[] { @"SOFTWARE\Policies\Mozilla\Firefox", "DisablePrivateBrowsing", "1", "d" });
+            }
 
             // undo what is no longer wanted
             foreach (var old in ps.RegSet.ToList())

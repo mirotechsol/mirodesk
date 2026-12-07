@@ -352,6 +352,7 @@ function policySummary(p) {
   if (p.allow.length) parts.push(`<span class="tag ok">${p.allow.length} מותרים</span>`);
   if (p.safesearch && p.filter !== 'family' && p.filter !== 'strict') parts.push('<span class="tag">חיפוש בטוח</span>');
   parts.push(p.protect ? '<span class="tag ok">מוגן מהסרה</span>' : '<span class="tag">ללא הגנה מהסרה</span>');
+  if (p.img && p.img !== 'off') parts.push(`<span class="tag blue">טשטוש תמונות${p.img === 'strict' ? ' · מחמיר' : ''}</span>`);
   parts.push(p.ransom !== false ? '<span class="tag ok">הגנת כופרה</span>' : '<span class="tag">ללא הגנת כופרה</span>');
   return parts.join(' ');
 }
@@ -370,6 +371,9 @@ function policyForm(p, cats) {
     <div class="sup-h">הגנה מהסרה</div>
     <label class="chk"><input type="checkbox" name="protect" ${p.protect ? 'checked' : ''} ${admin ? '' : 'disabled'}> הסרת התוכנה (וגם עצירת השירות) מחייבת קוד חד-פעמי מהקונסול</label>
     ${admin ? '' : '<p class="small muted">רק מנהל יכול לבטל את ההגנה.</p>'}
+    <div class="sup-h">טשטוש תמונות וסרטונים בדפדפן</div>
+    <div class="opts">${[['off', 'כבוי', 'בלי תוסף'], ['normal', 'רגיל', 'מטשטש עירום ותוכן מיני'], ['strict', 'מחמיר', 'גם לבוש חושפני']].map(([k, b, d]) => `<label class="opt ${(p.img || 'off') === k ? 'on' : ''}"><input type="radio" name="img" value="${k}" ${(p.img || 'off') === k ? 'checked' : ''}><b>${b}</b><span>${d}</span></label>`).join('')}</div>
+    <p class="small muted" style="margin:6px 0 0">תוסף SafeView נכנס אוטומטית ל-Chrome, Edge ו-Brave ובודק כל תמונה וסרטון במחשב עצמו, גם באתרי https. החלונות הפרטיים נסגרים כשהטשטוש פעיל. (מזהה התוסף מוגדר בהגדרות.)</p>
     <div class="sup-h">הגנת כופרה</div>
     <label class="chk"><input type="checkbox" name="ransom" ${p.ransom !== false ? 'checked' : ''}> קבצי פיתיון בתיקיות המשתמש. אם תהליך מתחיל להצפין קבצים, הוא נעצר, המחשב מנותק מהרשת ונשלחת התראה</label>
   </div>`;
@@ -380,7 +384,7 @@ function bindPolicyForm(root) {
 function readPolicy(root, cats) {
   const f = form(root);
   return { filter: $('input[name="filter"]:checked', root)?.value || 'off', lock: $('input[name="lock"]:checked', root)?.value || 'off',
-    safesearch: !!f.safesearch, cats: cats.filter((c) => f['cat_' + c]), block: f.block, allow: f.allow, protect: $('input[name="protect"]', root).checked, ransom: $('input[name="ransom"]', root).checked };
+    safesearch: !!f.safesearch, cats: cats.filter((c) => f['cat_' + c]), block: f.block, allow: f.allow, protect: $('input[name="protect"]', root).checked, ransom: $('input[name="ransom"]', root).checked, img: $('input[name="img"]:checked', root)?.value || 'off' };
 }
 function policyModal(title, p, cats, save) {
   const m = modal(title, policyForm(p, cats), async (bg) => { await save(readPolicy(bg, cats)); toast('נשמר. המחשבים יקבלו את השינוי בדיווח הבא (עד 5 דקות).'); });
@@ -859,6 +863,8 @@ on(/^\/settings$/, async (m, q, main) => {
       ${s.rd_locked ? '<div class="banner blue">השרת מוגדר במשתני ה-Worker (RD_SERVER / RD_KEY).</div>' : ''}
       <div class="row"><div class="f"><label>כתובת שרת ID (hbbs)</label><input name="rd_server" value="${esc(s.rd_server)}" dir="ltr" placeholder="rd.mirotech.tech" ${s.rd_locked ? 'disabled' : dis}></div>
       <div class="f"><label>מפתח ציבורי (id_ed25519.pub)</label><input name="rd_key" value="${esc(s.rd_key)}" dir="ltr" ${s.rd_locked ? 'disabled' : dis}></div></div>
+      <div class="sup-h">תוסף טשטוש תמונות (SafeView)</div>
+      <div class="f"><label>מזהה התוסף בחנות של Chrome (32 אותיות)</label><input name="ext_id" value="${esc(s.ext_id || '')}" dir="ltr" placeholder="abcdefghijklmnopabcdefghijklmnop" ${dis}></div>
       <div class="sup-h">מחשבים בלי ניטור</div>
       <p class="small muted" style="margin:0 0 8px">שולחים ללקוח את הקישור. הוא מוריד את תוכנת התמיכה (בלי התקנה, כבר מחוברת לשרת שלנו) ומקריא לך מזהה וסיסמה.</p>
       <div class="btns"><input readonly dir="ltr" value="${location.origin}/support" style="flex:1"><button class="btn sm sec" id="supcopy">העתקה</button><a class="btn sm sec" href="/support" target="_blank">פתיחה</a></div>

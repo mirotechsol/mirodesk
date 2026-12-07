@@ -230,6 +230,10 @@ assert.ok(!(await call('a', 'GET', '/api/alerts')).j.alerts.find((a) => a.code =
 assert.ok((await rep2()).j.commands.find((x) => x.kind === 'release_isolation')); ok('release isolation command');
 await call('a', 'PUT', `/api/customers/${c.j.id}/policy`, { ransom: false });
 assert.equal((await rep2()).j.policy.ransom, false); ok('ransomware guard can be turned off');
+assert.equal((await call('a', 'POST', '/api/settings', { ext_id: 'not-an-id' })).s, 400);
+assert.equal((await call('a', 'POST', '/api/settings', { ext_id: 'abcdefghijklmnopabcdefghijklmnop' })).s, 200);
+await call('a', 'PUT', `/api/customers/${c.j.id}/policy`, { img: 'strict' });
+let pimg = (await rep2()).j.policy; assert.equal(pimg.img, 'strict'); assert.equal(pimg.ext_id, 'abcdefghijklmnopabcdefghijklmnop'); ok('image blurring policy + extension id');
 
 // offline cron
 db.prepare('UPDATE devices SET last_seen=last_seen-7200').run();
