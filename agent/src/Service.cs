@@ -37,6 +37,7 @@ namespace MiroDesk
         string pendingRdPassword;                       // set locally, not yet confirmed by the cloud
         bool updateNow;                                 // "update" command from the console
         PolicyConfig policy;
+        string rdServer = "";
         readonly List<Dictionary<string, object>> results = new List<Dictionary<string, object>>();
 
         public Engine(ManualResetEvent stop) { this.stop = stop; }
@@ -87,10 +88,11 @@ namespace MiroDesk
             if (string.IsNullOrEmpty(cfg.Token)) Enroll();
 
             // no remote-control component yet: install RustDesk (at most every 6 hours), then give it a password
-            if (!RustDeskHost.Present && Util.Now() - state.RdInstallTry > 6 * 3600)
+            // the Mirotech build of RustDesk (replaces a stock RustDesk we installed); stock RustDesk only if that fails
+            if (RustDeskHost.Branded == null && Util.Now() - state.RdInstallTry > 6 * 3600)
             {
                 state.RdInstallTry = Util.Now(); state.Save();
-                if (RustDeskHost.EnsureInstalled()) RotatePassword();
+                if (RustDeskHost.EnsureBranded(rdServer) || (!RustDeskHost.Present && RustDeskHost.EnsureInstalled())) { state.RdId = ""; RotatePassword(); }
             }
             var due = inventoryNow || Util.Now() - state.LastInventory > inventoryHours * 3600;
             var body = new Dictionary<string, object>
@@ -133,7 +135,13 @@ namespace MiroDesk
             if (Json.Bool(r, "need_inventory")) inventoryNow = true;
 
             var rd = Json.Sub(r, "rd");
-            if (rd != null) RustDeskHost.ApplyServer(Json.Str(rd, "server"), Json.Str(rd, "key"));
+            if (rd != null)
+            {
+                var first = rdServer == "";
+                rdServer = Json.Str(rd, "server");
+                if (first) try { RustDeskHost.RemoveStockIfOurs(rdServer); } catch { }
+                RustDeskHost.ApplyServer(rdServer, Json.Str(rd, "key"));
+            }
             SaveWatermark(Json.Sub(r, "watermark"));
             ApplyPolicy(PolicyConfig.From(Json.Sub(r, "policy")));
             object cmds;

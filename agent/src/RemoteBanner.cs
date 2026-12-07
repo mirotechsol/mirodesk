@@ -31,7 +31,7 @@ namespace MiroDesk
         static bool SessionActive()
         {
             var sid = System.Diagnostics.Process.GetCurrentProcess().SessionId;
-            using (var q = new ManagementObjectSearcher("SELECT CommandLine, SessionId FROM Win32_Process WHERE Name='rustdesk.exe' OR Name='MiroDeskHost.exe'"))
+            using (var q = new ManagementObjectSearcher("SELECT CommandLine, SessionId FROM Win32_Process WHERE Name='rustdesk.exe' OR Name='Mirotech.exe' OR Name='MiroDeskHost.exe'"))
                 foreach (ManagementObject o in q.Get())
                 {
                     var cl = Convert.ToString(o["CommandLine"]) ?? "";

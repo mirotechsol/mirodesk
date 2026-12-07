@@ -540,6 +540,9 @@ async function supportPage(req, env, url, sub) {
   const s = await cfg(env);
   const server = env.RD_SERVER || s.rd_server || '', key = env.RD_KEY || s.rd_key || '';
   if (sub === 'download') {
+    // the Mirotech build (Hebrew, our logo, server and key built in); the stock client with the config in its name otherwise
+    const mt = await fetch('https://github.com/mirotechsol/mirodesk-rustdesk/releases/download/mirotech/Mirotech-Setup.exe', { headers: { 'user-agent': 'MiroDesk' } }).catch(() => null);
+    if (mt && mt.ok) return new Response(mt.body, { headers: { 'content-type': 'application/octet-stream', 'content-disposition': 'attachment; filename="Mirotech-Support.exe"', 'cache-control': 'no-store', ...(mt.headers.get('content-length') ? { 'content-length': mt.headers.get('content-length') } : {}) } });
     if (!server || !key) return html('<h2 dir="rtl" style="font-family:Arial">שרת השליטה מרחוק עדיין לא הוגדר.</h2>', 503);
     const a = await rustdeskAsset();
     const f = a && await fetch(a.url, { headers: { 'user-agent': 'MiroDesk' } });
@@ -1389,7 +1392,7 @@ async function handle(req, env, ctx) {
       await cmd('rd_rotate', null, DAY, 600);
       const s = await cfg(env);
       const qs = pass ? `?password=${encodeURIComponent(pass)}` : '';
-      return J({ ok: true, rd_id: d.rd_id, password: pass, online: online(d), uri: `mirodesk://connection/new/${d.rd_id}${qs}`,
+      return J({ ok: true, rd_id: d.rd_id, password: pass, online: online(d), uri: `mirotech://connection/new/${d.rd_id}${qs}`,
         uri_rustdesk: `rustdesk://connection/new/${d.rd_id}${qs}`, server: env.RD_SERVER || s.rd_server || '', key: env.RD_KEY || s.rd_key || '' });
     }
     if (m[2] === 'refresh') { await cmd('inventory'); return J({ ok: true }); }
