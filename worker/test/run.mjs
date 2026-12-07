@@ -94,7 +94,7 @@ const rc = await call('a', 'POST', `/api/devices/${devs[0].id}/remote`);
 assert.equal(rc.s, 200);
 assert.equal(rc.j.rd_id, '123456789');
 assert.equal(rc.j.password, 'Abcdef123456');
-assert.ok(rc.j.uri.startsWith('mirotech://connection/new/123456789')); ok('remote control returns ID + password + URI');
+assert.ok(rc.j.uri.startsWith('mirodeskremote://connection/new/123456789')); ok('remote control returns ID + password + URI');
 assert.ok(db.prepare('SELECT rd_pass FROM devices').get().rd_pass.startsWith('enc:v1:')); ok('RustDesk password stored encrypted');
 r1 = await rep();
 assert.equal(r1.j.commands.length, 0);

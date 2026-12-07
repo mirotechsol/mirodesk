@@ -427,9 +427,9 @@ async function remoteControl(id) {
     <div class="muted" style="text-align:center">מזהה RustDesk</div>
     <div class="id">${esc(r.rd_id.replace(/(\d{3})(?=\d)/g, '$1 '))}</div>
     ${r.password ? `<div class="pw"><span class="muted">סיסמה:</span><span class="code" id="pw">••••••••••</span><button class="btn sm sec" id="showpw">הצגה</button><button class="btn sm sec" id="cppw">${I('copy', 14)} העתקה</button></div>` : '<div class="banner blue">המחשב עוד לא שלח סיסמה קבועה – הלקוח יתבקש לאשר את החיבור.</div>'}
-    <div class="btns" style="justify-content:center;gap:8px;margin-top:6px"><a class="btn" href="${esc(r.uri)}" id="open">${I('remote')} פתיחה ב-Mirotech</a>
+    <div class="btns" style="justify-content:center;gap:8px;margin-top:6px"><a class="btn" href="${esc(r.uri)}" id="open">${I('remote')} פתיחה ב-MiroDesk</a>
       <a class="btn sec" href="${esc(r.uri_rustdesk)}" id="open2">פתיחה ב-RustDesk רגיל</a></div>
-    <p class="small muted" style="text-align:center;margin:0">לא נפתח? התקינו אצלכם את Mirotech (<a href="/support/download">הורדה</a>), או העתיקו את המזהה והסיסמה ידנית.<br>הסיסמה מתחלפת אוטומטית 10 דקות אחרי החיבור.</p>
+    <p class="small muted" style="text-align:center;margin:0">לא נפתח? התקינו אצלכם את MiroDesk (<a href="/support/download">הורדה</a>), או העתיקו את המזהה והסיסמה ידנית.<br>הסיסמה מתחלפת אוטומטית 10 דקות אחרי החיבור.</p>
     ${r.server ? `<details class="small" ${MOBILE ? 'open' : ''}><summary class="muted">${MOBILE ? 'שליטה מהטלפון – הגדרה חד-פעמית' : 'הגדרת RustDesk רגיל אצל הטכנאי (פעם אחת)'}</summary>
       ${MOBILE ? `<p class="small" style="margin:6px 0">1. מתקינים את אפליקציית RustDesk: <a href="https://play.google.com/store/apps/details?id=com.carriez.flutter_hbb" target="_blank" rel="noopener">אנדרואיד</a> · <a href="https://apps.apple.com/app/id1581225015" target="_blank" rel="noopener">אייפון</a><br>
         2. באפליקציה: הגדרות ← שרת ID/Relay ← מדביקים את שרת ה-ID וה-Key שלמטה (פעם אחת).<br>3. חוזרים לכאן, לוחצים "פתיחה ב-RustDesk רגיל", או מקלידים באפליקציה את המזהה ואת הסיסמה.</p>` : ''}

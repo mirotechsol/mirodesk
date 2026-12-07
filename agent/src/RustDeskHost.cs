@@ -21,28 +21,31 @@ namespace MiroDesk
                 var branded = Branded;
                 if (branded != null) return branded;
                 var pf = Environment.GetFolderPath(Environment.SpecialFolder.ProgramFiles);
-                foreach (var p in new[] { Path.Combine(pf, "RustDesk", "rustdesk.exe") })
+                foreach (var p in new[] { Path.Combine(pf, "Mirotech", "Mirotech.exe"), Path.Combine(pf, "RustDesk", "rustdesk.exe") })
                     if (File.Exists(p)) return p;
                 return null;
             }
         }
         public static bool Present { get { return Exe != null; } }
 
-        /// <summary>The Mirotech build (Hebrew, Mirotech logo, our server and key built in), from github.com/mirotechsol/mirodesk-rustdesk.</summary>
+        /// <summary>"MiroDesk by Mirotech Solutions" – our RustDesk build (Hebrew, our logo, server and key built in), from
+        /// github.com/mirotechsol/mirodesk-rustdesk. Internal name MiroDeskRemote (the agent itself is MiroDesk).</summary>
         public static string Branded
         {
             get
             {
                 var pf = Environment.GetFolderPath(Environment.SpecialFolder.ProgramFiles);
-                foreach (var p in new[] { Path.Combine(pf, "Mirotech", "Mirotech.exe"), Path.Combine(Paths.AppDir, "host", "MiroDeskHost.exe"), Path.Combine(pf, "MiroDeskHost", "MiroDeskHost.exe") })
+                foreach (var p in new[] { Path.Combine(pf, "MiroDeskRemote", "MiroDeskRemote.exe") })
                     if (File.Exists(p)) return p;
                 return null;
             }
         }
-        const string BrandedUrl = "https://github.com/mirotechsol/mirodesk-rustdesk/releases/download/mirotech/Mirotech-Setup.exe";
+        const string BrandedUrl = "https://github.com/mirotechsol/mirodesk-rustdesk/releases/download/mirotech/MiroDesk-Setup.exe";
+        // earlier names of our build (1.2.7 installed "Mirotech"); removed once MiroDeskRemote is in
+        static string OldBranded { get { var p = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ProgramFiles), "Mirotech", "Mirotech.exe"); return File.Exists(p) ? p : null; } }
 
         /// <summary>
-        /// Puts the Mirotech build on the computer. A stock RustDesk that points at our server (installed by an older
+        /// Puts the MiroDesk remote build on the computer. A stock RustDesk that points at our server (installed by an older
         /// MiroDesk) is removed afterwards, so the computer has one ID. Returns true when it was installed now.
         /// </summary>
         public static bool EnsureBranded(string ourServer)
@@ -51,25 +54,26 @@ namespace MiroDesk
             var stock = Exe;
             var dir = Path.Combine(Paths.Root, "update");
             Directory.CreateDirectory(dir);
-            var file = Path.Combine(dir, "mirotech-setup.exe");
+            var file = Path.Combine(dir, "mirodesk-remote-setup.exe");
             try
             {
                 ServicePointManager.SecurityProtocol |= SecurityProtocolType.Tls12;
                 string sha;
                 using (var wc = new WebClient()) { wc.Headers["User-Agent"] = "MiroDesk"; sha = wc.DownloadString(BrandedUrl + ".sha256").Trim().Split(' ')[0].ToLowerInvariant(); }
-                if (!Regex.IsMatch(sha, "^[0-9a-f]{64}$")) throw new Exception("no checksum for the Mirotech build");
+                if (!Regex.IsMatch(sha, "^[0-9a-f]{64}$")) throw new Exception("no checksum for the MiroDesk build");
                 Download(BrandedUrl, sha, file);
                 using (var p = Process.Start(new ProcessStartInfo(file, "--silent-install") { UseShellExecute = false, CreateNoWindow = true, WorkingDirectory = dir }))
                     p.WaitForExit(120000);
                 for (int i = 0; i < 60 && Branded == null; i++) System.Threading.Thread.Sleep(2000);
-                if (Branded == null) throw new Exception("Mirotech was not installed");
+                if (Branded == null) throw new Exception("MiroDesk remote was not installed");
                 System.Threading.Thread.Sleep(5000);
-                if (!Array.Exists(System.ServiceProcess.ServiceController.GetServices(), x => x.ServiceName.Equals("Mirotech", StringComparison.OrdinalIgnoreCase))) Run("--install-service", 60000);
-                Util.Log("rustdesk: Mirotech build installed " + (GetVersion() ?? ""));
+                if (!Array.Exists(System.ServiceProcess.ServiceController.GetServices(), x => x.ServiceName.Equals("MiroDeskRemote", StringComparison.OrdinalIgnoreCase))) Run("--install-service", 60000);
+                Util.Log("rustdesk: MiroDesk build installed " + (GetVersion() ?? ""));
+                if (OldBranded != null) RemoveStock(OldBranded);
                 if (stock != null && stock.EndsWith("rustdesk.exe", StringComparison.OrdinalIgnoreCase) && StockIsOurs(ourServer)) RemoveStock(stock);
                 return true;
             }
-            catch (Exception e) { Util.Log("rustdesk: Mirotech build: " + e.Message); return false; }
+            catch (Exception e) { Util.Log("rustdesk: MiroDesk build: " + e.Message); return false; }
             finally { try { File.Delete(file); } catch { } }
         }
 
@@ -103,6 +107,7 @@ namespace MiroDesk
             var pf = Environment.GetFolderPath(Environment.SpecialFolder.ProgramFiles);
             var stock = Path.Combine(pf, "RustDesk", "rustdesk.exe");
             if (Branded != null && File.Exists(stock) && StockIsOurs(server)) RemoveStock(stock);
+            if (Branded != null && OldBranded != null) RemoveStock(OldBranded);
         }
 
         static void RemoveStock(string stock)
@@ -111,7 +116,7 @@ namespace MiroDesk
             {
                 using (var p = Process.Start(new ProcessStartInfo(stock, "--uninstall") { UseShellExecute = false, CreateNoWindow = true }))
                     p.WaitForExit(120000);
-                Util.Log("rustdesk: stock RustDesk removed (replaced by the Mirotech build)");
+                Util.Log("rustdesk: stock RustDesk removed (replaced by the MiroDesk build)");
             }
             catch (Exception e) { Util.Log("rustdesk: remove stock: " + e.Message); }
         }
@@ -234,7 +239,7 @@ namespace MiroDesk
         {
             if (Exe == null) return;
             if (Branded == null && !string.IsNullOrEmpty(server))
-            {   // the Mirotech build has server and key compiled in
+            {   // our build has server and key compiled in
                 Run("--option custom-rendezvous-server " + server);
                 if (!string.IsNullOrEmpty(key)) Run("--option key " + key);
             }
