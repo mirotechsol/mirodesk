@@ -19,7 +19,8 @@ namespace MiroDesk
         public string Lock = "off";          // off | allow | full
         public bool SafeSearch;
         public bool Strict;
-        public string Level = "off";         // filter level (why the upstream resolver blocked a name)
+        public string Level = "off";
+        public string YouTube = "off";       // off | moderate | strict | block (block is done in the browser, so allowed videos still play)         // filter level (why the upstream resolver blocked a name)
         public IPAddress[] Upstream = new IPAddress[0];   // filtering resolvers for the chosen level
         public IPAddress[] Local = new IPAddress[0];      // the network's own DNS (domain controller, router) for local names
         public string[] LocalSuffixes = new string[0];
@@ -190,6 +191,11 @@ namespace MiroDesk
             var allowed = Match(R.Allow, name);
             if (R.Lock == "allow" && !allowed) return Verdict.Block;
             if (!allowed && (Match(R.Block, name) || Match(DohSet, name))) return Verdict.Block;
+            if (R.YouTube == "moderate" || R.YouTube == "strict")
+            {
+                if (name == "www.youtube.com" || name == "m.youtube.com" || name == "youtube.com" || name == "youtubei.googleapis.com" || name == "youtube.googleapis.com" || name == "www.youtube-nocookie.com")
+                { safeHost = R.YouTube == "strict" ? "restrict.youtube.com" : "restrictmoderate.youtube.com"; return Verdict.SafeRewrite; }
+            }
             if (R.SafeSearch)
             {
                 if (GoogleHost.IsMatch(name)) { safeHost = "forcesafesearch.google.com"; return Verdict.SafeRewrite; }

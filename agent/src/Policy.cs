@@ -25,11 +25,13 @@ namespace MiroDesk
         public string[] mgmt = new string[0];
         public bool ransom = true;           // anti-ransomware (decoy files + isolation)
         public string img = "off";           // browser image/video blurring (SafeView extension): off | normal | strict
-        public string ext_id = "";           // SafeView id in the Chrome Web Store (Chrome, Edge and Brave install it from there)
+        public string ext_id = "";
+        public string youtube = "off";       // off | moderate | strict | block
+        public string[] yt_allow = new string[0];   // browser URL-allowlist patterns when YouTube is blocked           // SafeView id in the Chrome Web Store (Chrome, Edge and Brave install it from there)
         public bool isolate;                 // local only: computer isolated after a ransomware hit
 
-        public bool FilterActive { get { return filter != "off" || safesearch || block.Length > 0 || @lock != "off"; } }
-        public string Key() { return string.Join("|", filter, safesearch, @lock, protect, allow_uninstall, string.Join(",", block), string.Join(",", allow), string.Join(",", mgmt), ransom, isolate, img, ext_id); }
+        public bool FilterActive { get { return filter != "off" || safesearch || block.Length > 0 || @lock != "off" || (youtube != null && youtube != "off"); } }
+        public string Key() { return string.Join("|", filter, safesearch, @lock, protect, allow_uninstall, string.Join(",", block), string.Join(",", allow), string.Join(",", mgmt), ransom, isolate, img, ext_id, youtube, string.Join(",", yt_allow ?? new string[0])); }
 
         public static PolicyConfig Load()
         {
@@ -47,6 +49,7 @@ namespace MiroDesk
                 @lock = Json.Str(d, "lock"), protect = Json.Bool(d, "protect"), allow_uninstall = Json.Bool(d, "allow_uninstall"),
                 secret = Json.Str(d, "secret"), mgmt = arr("mgmt"), ransom = !d.ContainsKey("ransom") || Json.Bool(d, "ransom"),
                 img = string.IsNullOrEmpty(Json.Str(d, "img")) ? "off" : Json.Str(d, "img"), ext_id = Json.Str(d, "ext_id"),
+                youtube = string.IsNullOrEmpty(Json.Str(d, "youtube")) ? "off" : Json.Str(d, "youtube"), yt_allow = arr("yt_allow"),
             };
         }
 
@@ -246,7 +249,7 @@ namespace MiroDesk
         {
             var r = new DnsRules
             {
-                Lock = p.@lock, SafeSearch = p.safesearch, Strict = p.filter == "strict", Level = p.filter ?? "off",
+                Lock = p.@lock, SafeSearch = p.safesearch, Strict = p.filter == "strict", Level = p.filter ?? "off", YouTube = p.youtube ?? "off",
                 Upstream = (Upstreams.ContainsKey(p.filter) ? Upstreams[p.filter] : Upstreams["off"]).Select(IPAddress.Parse).ToArray(),
             };
             foreach (var d in p.block) r.Block.Add(d);
@@ -429,12 +432,21 @@ namespace MiroDesk
                     if (p.filter != "strict") want.Add(new[] { b, b.Contains("Edge") ? "InPrivateModeAvailability" : "IncognitoModeAvailability", "1", "d" });
                 }
                 if (!p.FilterActive) continue;
+                // YouTube: Restricted Mode, or blocked in the browser with allowed videos / playlists
+                if (p.youtube == "moderate" || p.youtube == "strict") want.Add(new[] { b, "ForceYouTubeRestrict", p.youtube == "strict" ? "2" : "1", "d" });
+                if (p.youtube == "block")
+                {
+                    var n = 7701;
+                    foreach (var u in new[] { "youtube.com", "youtu.be", "youtube-nocookie.com" }) want.Add(new[] { b + @"\URLBlocklist", (n++).ToString(), u, "s" });
+                    n = 7701;
+                    foreach (var u in (p.yt_allow ?? new string[0]).Take(300)) want.Add(new[] { b + @"\URLAllowlist", (n++).ToString(), u, "s" });
+                }
                 want.Add(new[] { b, "DnsOverHttpsMode", "off", "s" });
                 want.Add(new[] { b, "BuiltInDnsClientEnabled", "0", "d" });
                 if (p.safesearch || p.filter == "family" || p.filter == "strict")
                 {
                     want.Add(new[] { b, "ForceGoogleSafeSearch", "1", "d" });
-                    want.Add(new[] { b, "ForceYouTubeRestrict", p.filter == "strict" ? "2" : "1", "d" });
+                    if (p.youtube == "off") want.Add(new[] { b, "ForceYouTubeRestrict", p.filter == "strict" ? "2" : "1", "d" });
                     if (b.Contains("Edge")) want.Add(new[] { b, "ForceBingSafeSearch", "2", "d" });
                 }
                 if (p.filter == "strict") want.Add(new[] { b, b.Contains("Edge") ? "InPrivateModeAvailability" : "IncognitoModeAvailability", "1", "d" });

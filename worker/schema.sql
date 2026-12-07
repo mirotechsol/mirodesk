@@ -61,6 +61,8 @@ CREATE TABLE IF NOT EXISTS customers (
   pol_protect INTEGER NOT NULL DEFAULT 1,     -- uninstall protection
   pol_ransom INTEGER NOT NULL DEFAULT 1,      -- anti-ransomware (decoy files + isolation)
   pol_img TEXT NOT NULL DEFAULT 'off',         -- browser image/video blurring: off | normal | strict
+  pol_youtube TEXT NOT NULL DEFAULT 'off',     -- YouTube: off | moderate | strict | block
+  pol_yt_allow TEXT,                          -- allowed YouTube links when blocked (one per line)
   report_token TEXT,                          -- service-call page /r/<token> (tray: פתיחת קריאה)
   created_at INTEGER NOT NULL
 );

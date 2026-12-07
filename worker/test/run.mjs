@@ -234,6 +234,11 @@ assert.equal((await call('a', 'POST', '/api/settings', { ext_id: 'not-an-id' }))
 assert.equal((await call('a', 'POST', '/api/settings', { ext_id: 'abcdefghijklmnopabcdefghijklmnop' })).s, 200);
 await call('a', 'PUT', `/api/customers/${c.j.id}/policy`, { img: 'strict' });
 let pimg = (await rep2()).j.policy; assert.equal(pimg.img, 'strict'); assert.equal(pimg.ext_id, 'abcdefghijklmnopabcdefghijklmnop'); ok('image blurring policy + extension id');
+await call('a', 'PUT', `/api/customers/${c.j.id}/policy`, { youtube: 'block', yt_allow: 'https://www.youtube.com/watch?v=dQw4w9WgXcQ\nhttps://youtube.com/playlist?list=PLabcdef123\nyoutu.be/abcdefgh\nhttps://www.youtube.com/@kan11\nhttps://evil.com/@x' });
+let pyt = (await rep2()).j.policy; assert.equal(pyt.youtube, 'block');
+assert.deepEqual(pyt.yt_allow, ['youtube.com/watch?v=dQw4w9WgXcQ', 'youtube.com/watch?list=PLabcdef123', 'youtube.com/playlist?list=PLabcdef123', 'youtube.com/watch?v=abcdefgh', 'youtube.com/@kan11']);
+await call('a', 'PUT', `/api/customers/${c.j.id}/policy`, { youtube: 'strict' });
+pyt = (await rep2()).j.policy; assert.equal(pyt.youtube, 'strict'); assert.equal(pyt.yt_allow.length, 0); ok('YouTube policy + allowed links');
 
 // offline cron
 db.prepare('UPDATE devices SET last_seen=last_seen-7200').run();

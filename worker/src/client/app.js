@@ -344,6 +344,8 @@ const LOCK_HE = { off: 'פתוח', allow: 'רק אתרים מאושרים', full
 const LOCK_DESC = { off: 'גלישה רגילה, לפי הסינון והחסימות.', allow: 'אפשר לגלוש רק לאתרים שברשימת "מותרים תמיד". כל השאר חסום.', full: 'אין אינטרנט בכלל. רק התמיכה, השליטה מרחוק והרשת המקומית.' };
 const CAT_HE = { social: 'רשתות חברתיות', video: 'וידאו וסטרימינג', games: 'משחקים', gambling: 'הימורים', dating: 'היכרויות' };
 const lines = (a) => (a || []).join('\n');
+const YT_HE = { off: 'ללא הגבלה', moderate: 'מצב מוגבל', strict: 'מוגבל מחמיר', block: 'חסום' };
+const YT_DESC = { off: 'YouTube רגיל', moderate: 'מסתיר תוכן בוגר (בערך 13+)', strict: 'רק תוכן שמתאים לילדים, בלי תגובות', block: 'YouTube חסום, חוץ מהקישורים שלמטה' };
 function policySummary(p) {
   const parts = [`<span class="tag ${p.filter === 'off' ? '' : 'blue'}">סינון: ${FILTER_HE[p.filter]}</span>`];
   if (p.lock !== 'off') parts.push(`<span class="tag warning">${I('lock', 12)} ${LOCK_HE[p.lock]}</span>`);
@@ -352,6 +354,7 @@ function policySummary(p) {
   if (p.allow.length) parts.push(`<span class="tag ok">${p.allow.length} מותרים</span>`);
   if (p.safesearch && p.filter !== 'family' && p.filter !== 'strict') parts.push('<span class="tag">חיפוש בטוח</span>');
   parts.push(p.protect ? '<span class="tag ok">מוגן מהסרה</span>' : '<span class="tag">ללא הגנה מהסרה</span>');
+  if (p.youtube && p.youtube !== 'off') parts.push(`<span class="tag ${p.youtube === 'block' ? 'warning' : 'blue'}">YouTube: ${YT_HE[p.youtube]}${p.youtube === 'block' && p.yt_allow.length ? ` (${p.yt_allow.length} קישורים מותרים)` : ''}</span>`);
   if (p.img && p.img !== 'off') parts.push(`<span class="tag blue">טשטוש תמונות${p.img === 'strict' ? ' · מחמיר' : ''}</span>`);
   parts.push(p.ransom !== false ? '<span class="tag ok">הגנת כופרה</span>' : '<span class="tag">ללא הגנת כופרה</span>');
   return parts.join(' ');
@@ -371,6 +374,11 @@ function policyForm(p, cats) {
     <div class="sup-h">הגנה מהסרה</div>
     <label class="chk"><input type="checkbox" name="protect" ${p.protect ? 'checked' : ''} ${admin ? '' : 'disabled'}> הסרת התוכנה (וגם עצירת השירות) מחייבת קוד חד-פעמי מהקונסול</label>
     ${admin ? '' : '<p class="small muted">רק מנהל יכול לבטל את ההגנה.</p>'}
+    <div class="sup-h">YouTube</div>
+    <div class="opts">${Object.keys(YT_HE).map((k) => `<label class="opt ${(p.youtube || 'off') === k ? 'on' : ''} ${k === 'block' ? 'bad' : ''}"><input type="radio" name="youtube" value="${k}" ${(p.youtube || 'off') === k ? 'checked' : ''}><b>${YT_HE[k]}</b><span>${YT_DESC[k]}</span></label>`).join('')}</div>
+    <div class="f" id="ytallow" style="margin-top:8px;${p.youtube === 'block' ? '' : 'display:none'}"><label>מותרים כשהיוטיוב חסום: קישור לסרטון או לפלייליסט (שורה לכל קישור)</label>
+      <textarea name="yt_allow" rows="4" dir="ltr" placeholder="https://www.youtube.com/watch?v=...&#10;https://www.youtube.com/playlist?list=...">${esc((p.yt_allow || []).map((x) => 'https://www.' + x).join('\n'))}</textarea>
+      <p class="small muted" style="margin:4px 0 0">טיפ: כדי לאשר ערוץ, יוצרים ב-YouTube פלייליסט עם הסרטונים שלו ומדביקים כאן את הקישור לפלייליסט. כל הסרטונים בפלייליסט ייפתחו. עובד ב-Chrome, Edge ו-Brave.</p></div>
     <div class="sup-h">טשטוש תמונות וסרטונים בדפדפן</div>
     <div class="opts">${[['off', 'כבוי', 'בלי תוסף'], ['normal', 'רגיל', 'מטשטש עירום ותוכן מיני'], ['strict', 'מחמיר', 'גם לבוש חושפני']].map(([k, b, d]) => `<label class="opt ${(p.img || 'off') === k ? 'on' : ''}"><input type="radio" name="img" value="${k}" ${(p.img || 'off') === k ? 'checked' : ''}><b>${b}</b><span>${d}</span></label>`).join('')}</div>
     <p class="small muted" style="margin:6px 0 0">תוסף SafeView נכנס אוטומטית ל-Chrome, Edge ו-Brave ובודק כל תמונה וסרטון במחשב עצמו, גם באתרי https. החלונות הפרטיים נסגרים כשהטשטוש פעיל. (מזהה התוסף מוגדר בהגדרות.)</p>
@@ -379,12 +387,14 @@ function policyForm(p, cats) {
   </div>`;
 }
 function bindPolicyForm(root) {
+  $$('input[name="youtube"]', root).forEach((i) => i.addEventListener('change', () => { $('#ytallow', root).style.display = i.value === 'block' && i.checked ? '' : 'none'; }));
   $$('.opt input', root).forEach((i) => (i.onchange = () => $$(`.opt input[name="${i.name}"]`, root).forEach((x) => x.closest('.opt').classList.toggle('on', x.checked))));
 }
 function readPolicy(root, cats) {
   const f = form(root);
   return { filter: $('input[name="filter"]:checked', root)?.value || 'off', lock: $('input[name="lock"]:checked', root)?.value || 'off',
-    safesearch: !!f.safesearch, cats: cats.filter((c) => f['cat_' + c]), block: f.block, allow: f.allow, protect: $('input[name="protect"]', root).checked, ransom: $('input[name="ransom"]', root).checked, img: $('input[name="img"]:checked', root)?.value || 'off' };
+    safesearch: !!f.safesearch, cats: cats.filter((c) => f['cat_' + c]), block: f.block, allow: f.allow, protect: $('input[name="protect"]', root).checked, ransom: $('input[name="ransom"]', root).checked, img: $('input[name="img"]:checked', root)?.value || 'off',
+    youtube: $('input[name="youtube"]:checked', root)?.value || 'off', yt_allow: f.yt_allow || '' };
 }
 function policyModal(title, p, cats, save) {
   const m = modal(title, policyForm(p, cats), async (bg) => { await save(readPolicy(bg, cats)); toast('נשמר. המחשבים יקבלו את השינוי בדיווח הבא (עד 5 דקות).'); });

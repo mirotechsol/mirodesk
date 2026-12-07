@@ -329,6 +329,24 @@ async function watermarkFor(env, dev, s, origin) {
 const FILTER_LEVELS = ['off', 'security', 'family', 'strict'];
 const LOCK_LEVELS = ['off', 'allow', 'full'];
 const IMG_LEVELS = ['off', 'normal', 'strict'];
+const YT_LEVELS = ['off', 'moderate', 'strict', 'block'];
+// allowed YouTube links when YouTube is blocked → browser URL-allowlist patterns (a video, a playlist, a channel page)
+function ytAllow(v) {
+  const out = new Set();
+  for (const raw of (Array.isArray(v) ? v : String(v || '').split(/[\s,]+/))) {
+    const x = String(raw).trim(); if (!x) continue;
+    let u; try { u = new URL(/^https?:\/\//i.test(x) ? x : 'https://' + x); } catch { continue; }
+    const h = u.hostname.toLowerCase().replace(/^(www|m|music)\./, '');
+    const id = (s) => (/^[A-Za-z0-9_-]{6,64}$/.test(s || '') ? s : null);
+    if (h === 'youtu.be') { const vid = id(u.pathname.slice(1)); if (vid) out.add(`youtube.com/watch?v=${vid}`); continue; }
+    if (h !== 'youtube.com') continue;
+    const list = id(u.searchParams.get('list')), vid = id(u.searchParams.get('v'));
+    if (list) { out.add(`youtube.com/watch?list=${list}`); out.add(`youtube.com/playlist?list=${list}`); }
+    else if (vid) out.add(`youtube.com/watch?v=${vid}`);
+    else { const m = u.pathname.match(/^\/(@[A-Za-z0-9._-]{2,60}|channel\/UC[A-Za-z0-9_-]{10,40}|shorts\/[A-Za-z0-9_-]{6,20}|embed\/[A-Za-z0-9_-]{6,20})/); if (m) out.add(`youtube.com/${m[1]}`); }
+  }
+  return [...out].slice(0, 300);
+}
 // built-in category lists (K9-style quick switches); the agent gets them expanded into the block list
 const CATS = {
   social: ['facebook.com', 'fbcdn.net', 'instagram.com', 'cdninstagram.com', 'tiktok.com', 'tiktokcdn.com', 'tiktokv.com', 'twitter.com', 'x.com', 'twimg.com', 'snapchat.com', 'sc-cdn.net', 'threads.net', 'pinterest.com', 'reddit.com', 'redd.it', 'linkedin.com', 'tumblr.com', 'vk.com'],
@@ -353,9 +371,11 @@ function normPolicy(p = {}) {
     protect: bool(p.protect, true),
     ransom: bool(p.ransom, true),
     img: IMG_LEVELS.includes(p.img) ? p.img : 'off',
+    youtube: YT_LEVELS.includes(p.youtube) ? p.youtube : 'off',
+    yt_allow: ytAllow(p.yt_allow),
   };
 }
-const customerPolicy = (c) => normPolicy({ filter: c?.pol_filter, safesearch: c?.pol_safesearch, cats: c?.pol_cats, block: c?.pol_block, allow: c?.pol_allow, lock: c?.pol_lock, protect: c?.pol_protect, ransom: c?.pol_ransom, img: c?.pol_img });
+const customerPolicy = (c) => normPolicy({ filter: c?.pol_filter, safesearch: c?.pol_safesearch, cats: c?.pol_cats, block: c?.pol_block, allow: c?.pol_allow, lock: c?.pol_lock, protect: c?.pol_protect, ransom: c?.pol_ransom, img: c?.pol_img, youtube: c?.pol_youtube, yt_allow: c?.pol_yt_allow });
 const jparse = (s, d = null) => { try { return s ? JSON.parse(s) : d; } catch { return d; } };
 // a PC may override single keys of its customer's policy (e.g. only the internet lock)
 const deviceOverride = (d) => { const o = jparse(d?.policy); return o && typeof o === 'object' ? o : null; };
@@ -368,7 +388,7 @@ function agentPolicy(env, dev, c, s, origin) {
   for (const a of p.allow) block.delete(a);
   return {
     filter: p.filter, safesearch: p.safesearch || p.filter === 'family' || p.filter === 'strict', block: [...block], allow: p.allow, lock: p.lock,
-    protect: p.protect, ransom: p.ransom, img: p.img, ext_id: /^[a-p]{32}$/.test(s.ext_id || '') ? s.ext_id : '', allow_uninstall: !p.protect || (dev.unlock_until || 0) > now(), secret: dev.uninst_secret || '',
+    protect: p.protect, ransom: p.ransom, img: p.img, youtube: p.youtube, yt_allow: p.youtube === 'block' ? p.yt_allow : [], ext_id: /^[a-p]{32}$/.test(s.ext_id || '') ? s.ext_id : '', allow_uninstall: !p.protect || (dev.unlock_until || 0) > now(), secret: dev.uninst_secret || '',
     mgmt: [hostOf(origin), hostOf(env.RD_SERVER || s.rd_server || '')].filter(Boolean),
   };
 }
@@ -1292,8 +1312,8 @@ async function handle(req, env, ctx) {
     const b = await body(req);
     const p = normPolicy({ ...customerPolicy(c), ...b });
     if (!p.protect && !isAdmin) return err('רק מנהל יכול לבטל הגנה מהסרה', 403);
-    await run(env, 'UPDATE customers SET pol_filter=?, pol_safesearch=?, pol_cats=?, pol_block=?, pol_allow=?, pol_lock=?, pol_protect=?, pol_ransom=?, pol_img=? WHERE id=?',
-      p.filter, p.safesearch ? 1 : 0, p.cats.join(','), p.block.join('\n'), p.allow.join('\n'), p.lock, p.protect ? 1 : 0, p.ransom ? 1 : 0, p.img, c.id);
+    await run(env, 'UPDATE customers SET pol_filter=?, pol_safesearch=?, pol_cats=?, pol_block=?, pol_allow=?, pol_lock=?, pol_protect=?, pol_ransom=?, pol_img=?, pol_youtube=?, pol_yt_allow=? WHERE id=?',
+      p.filter, p.safesearch ? 1 : 0, p.cats.join(','), p.block.join('\n'), p.allow.join('\n'), p.lock, p.protect ? 1 : 0, p.ransom ? 1 : 0, p.img, p.youtube, p.yt_allow.join('\n'), c.id);
     await run(env, 'UPDATE devices SET wake_at=? WHERE customer_id=?', now(), c.id);
     await audit(env, req, user, 'policy_customer', c.name, { filter: p.filter, lock: p.lock, protect: p.protect, cats: p.cats, block: p.block.length, allow: p.allow.length });
     return J({ ok: true, policy: p });
