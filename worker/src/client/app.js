@@ -352,6 +352,7 @@ function policySummary(p) {
   if (p.allow.length) parts.push(`<span class="tag ok">${p.allow.length} מותרים</span>`);
   if (p.safesearch && p.filter !== 'family' && p.filter !== 'strict') parts.push('<span class="tag">חיפוש בטוח</span>');
   parts.push(p.protect ? '<span class="tag ok">מוגן מהסרה</span>' : '<span class="tag">ללא הגנה מהסרה</span>');
+  parts.push(p.ransom !== false ? '<span class="tag ok">הגנת כופרה</span>' : '<span class="tag">ללא הגנת כופרה</span>');
   return parts.join(' ');
 }
 function policyForm(p, cats) {
@@ -369,6 +370,8 @@ function policyForm(p, cats) {
     <div class="sup-h">הגנה מהסרה</div>
     <label class="chk"><input type="checkbox" name="protect" ${p.protect ? 'checked' : ''} ${admin ? '' : 'disabled'}> הסרת התוכנה (וגם עצירת השירות) מחייבת קוד חד-פעמי מהקונסול</label>
     ${admin ? '' : '<p class="small muted">רק מנהל יכול לבטל את ההגנה.</p>'}
+    <div class="sup-h">הגנת כופרה</div>
+    <label class="chk"><input type="checkbox" name="ransom" ${p.ransom !== false ? 'checked' : ''}> קבצי פיתיון בתיקיות המשתמש. אם תהליך מתחיל להצפין קבצים, הוא נעצר, המחשב מנותק מהרשת ונשלחת התראה</label>
   </div>`;
 }
 function bindPolicyForm(root) {
@@ -377,7 +380,7 @@ function bindPolicyForm(root) {
 function readPolicy(root, cats) {
   const f = form(root);
   return { filter: $('input[name="filter"]:checked', root)?.value || 'off', lock: $('input[name="lock"]:checked', root)?.value || 'off',
-    safesearch: !!f.safesearch, cats: cats.filter((c) => f['cat_' + c]), block: f.block, allow: f.allow, protect: $('input[name="protect"]', root).checked };
+    safesearch: !!f.safesearch, cats: cats.filter((c) => f['cat_' + c]), block: f.block, allow: f.allow, protect: $('input[name="protect"]', root).checked, ransom: $('input[name="ransom"]', root).checked };
 }
 function policyModal(title, p, cats, save) {
   const m = modal(title, policyForm(p, cats), async (bg) => { await save(readPolicy(bg, cats)); toast('נשמר. המחשבים יקבלו את השינוי בדיווח הבא (עד 5 דקות).'); });
@@ -390,6 +393,8 @@ function polStatusLine(ps) {
   bits.push(ps.filter && ps.filter !== 'off' ? `<span class="tag blue">סינון פעיל${FILTER_HE[ps.filter] ? ' · ' + FILTER_HE[ps.filter] : ''}</span>` : '<span class="tag">ללא סינון</span>');
   if (ps.lock && ps.lock !== 'off') bits.push(`<span class="tag warning">${I('lock', 12)} ${LOCK_HE[ps.lock]}</span>`);
   bits.push(ps.protected ? '<span class="tag ok">מוגן מהסרה</span>' : '<span class="tag">לא מוגן</span>');
+  if (ps.ransom) bits.push('<span class="tag ok">הגנת כופרה פעילה</span>');
+  if (ps.isolated) bits.push('<span class="tag critical">מבודד – כופרה</span>');
   if (ps.error) bits.push(`<span class="tag critical" title="${esc(ps.error)}">שגיאה: ${esc(ps.error.slice(0, 60))}</span>`);
   return bits.join(' ') + ` <span class="small muted">· ${ago(ps.ts)}</span>`;
 }
@@ -584,6 +589,9 @@ on(/^\/devices\/(\d+)$/, async (m, q, main) => {
     const outdated = r.latest_version && d.agent_version && verGt(r.latest_version, d.agent_version);
     main.innerHTML = top(`${onlineDot(d)} ${devName(d)}`, `<button class="btn" id="rc">${I('remote')} שליטה מרחוק</button><button class="btn sec" id="more">⋮ פעולות</button>`) + `
       <p class="muted" style="margin:-8px 0 8px"><a href="#/customers/${d.customer_id}">${esc(d.customer)}</a> · ${d.online ? 'מחובר עכשיו' : 'דיווח אחרון ' + ago(d.last_seen)}</p>
+      ${d.pol_status?.isolated ? `<div class="card isolated"><div><b>⚠ זוהתה פעילות כופרה – המחשב מנותק מהרשת</b>
+        <p class="small" style="margin:4px 0 0">${d.pol_status.isolated_at ? dt(d.pol_status.isolated_at) + ' · ' : ''}${esc(d.pol_status.isolated)}. התהליכים החשודים נעצרו. רק MiroDesk והשליטה מרחוק מחוברים. בדקו את המחשב בשליטה מרחוק, ושחררו רק כשהוא נקי.</p></div>
+        <button class="btn" id="release">שחרור מבידוד</button></div>` : ''}
       <div class="card health"><div class="hg">${healthGauge(d.health)}<div class="hl" style="color:${HEALTH[d.health.level][0]}">${HEALTH[d.health.level][1]}</div></div>
         <div class="hr"><h2 style="margin-bottom:8px">בריאות המחשב</h2>${d.health.reasons.length ? `<ul>${d.health.reasons.map((x) => `<li><span class="muted">−${x.n}</span> ${esc(x.why)}</li>`).join('')}</ul>` : '<p class="muted" style="margin:0">הכל תקין: מקום בדיסק, זיכרון, מעבד, אנטי-וירוס ועדכונים.</p>'}</div></div>
       <div class="grid g4" style="margin-bottom:8px">
@@ -645,6 +653,10 @@ on(/^\/devices\/(\d+)$/, async (m, q, main) => {
     if (tab === 'alerts') { T.innerHTML = alertsTable(r.alerts.map((a) => ({ ...a, hostname: d.hostname, label: d.label })), false); bindAlerts(T, load); }
     if (tab === 'remote') T.innerHTML = r.sessions.length ? `<div class="tw"><table><thead><tr><th>מתי</th><th>טכנאי</th><th>IP</th></tr></thead><tbody>${r.sessions.map((x) => `<tr><td>${dt(x.started_at)}</td><td>${esc(x.name || x.email)}</td><td class="num">${esc(x.ip || '')}</td></tr>`).join('')}</tbody></table></div>` : '<div class="empty">עדיין לא היו חיבורים מרחוק למחשב הזה</div>';
     $('#rc').onclick = () => remoteControl(d.id).catch(fail);
+    if ($('#release')) $('#release').onclick = async () => {
+      if (!(await confirmBox(`לחבר את ${d.label || d.hostname} חזרה לרשת? עשו זאת רק אחרי שבדקתם שהמחשב נקי.`, 'שחרור'))) return;
+      await api(`/api/devices/${d.id}/release`, { method: 'POST' }); toast('נשלח. המחשב יתחבר חזרה תוך שניות.'); load();
+    };
     if ($('#upd')) $('#upd').onclick = (e) => { e.preventDefault(); deviceAction('update', d, load).catch(fail); };
     $('#more').onclick = (e) => { e.stopPropagation(); const b = e.currentTarget.getBoundingClientRect(); deviceMenu(d, b.left, b.bottom + 4, load); };
   };
@@ -814,7 +826,7 @@ on(/^\/team$/, async (m, q, main) => {
 const AUDIT_HE = { login: 'כניסה', login_failed: 'כניסה נכשלה', remote_control: 'שליטה מרחוק', customer_created: 'לקוח נוצר', customer_updated: 'לקוח עודכן', customer_deleted: 'לקוח נמחק',
   device_removed: 'מחשב הוסר', install_link_reset: 'קישור התקנה חדש', settings_saved: 'הגדרות נשמרו', user_created: 'משתמש נוצר', password_changed: 'סיסמה הוחלפה', '2fa_enabled': 'אימות דו-שלבי הופעל', message_sent: 'הודעה נשלחה',
   policy_customer: 'מדיניות לקוח עודכנה', policy_device: 'מדיניות מחשב עודכנה', uninstall_code: 'הוצג קוד הסרה', uninstall_unlocked: 'הותרה הסרה', uninstall_relocked: 'בוטל היתר הסרה',
-  agent_uninstalled: 'הסוכן הוסר ממחשב', update_all: 'עדכון גרסה לכל המחשבים' };
+  agent_uninstalled: 'הסוכן הוסר ממחשב', update_all: 'עדכון גרסה לכל המחשבים', ransomware_detected: 'זוהתה כופרה', isolation_released: 'שחרור מבידוד' };
 on(/^\/audit$/, async (m, q, main) => {
   const { rows } = await api('/api/audit');
   main.innerHTML = top('יומן פעולות') + `<div class="card"><div class="tw"><table><thead><tr><th>מתי</th><th>משתמש</th><th>פעולה</th><th>יעד</th><th>IP</th></tr></thead><tbody>

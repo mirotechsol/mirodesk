@@ -214,6 +214,18 @@ assert.equal((await rep2()).j.policy.lock, 'full');
 await call('a', 'PUT', `/api/customers/${c.j.id}/policy`, { lock: 'off' });
 assert.equal((await rep2()).j.policy.lock, 'off'); ok('internet lock wakes the agent at once');
 
+// anti-ransomware: on by default, event → critical alert + push, console releases the isolation
+assert.equal((await rep2()).j.policy.ransom, true); ok('ransomware guard on by default');
+assert.equal((await call('x', 'POST', '/api/agent/event', { type: 'ransomware', what: 'decoy changed', killed: ['evil.exe (4120)'] }, AH2)).s, 200);
+let dv2 = (await call('a', 'GET', '/api/devices')).j.devices.find((x) => x.hostname === 'DESKTOP-7QX2');
+assert.ok((await call('a', 'GET', '/api/alerts')).j.alerts.find((a) => a.code === 'ransomware' && a.severity === 'critical'));
+assert.ok((await call('a', 'GET', `/api/devices/${dv2.id}`)).j.device.health.score <= 40); ok('ransomware alert + health');
+assert.equal((await call('a', 'POST', `/api/devices/${dv2.id}/release`)).s, 200);
+assert.ok(!(await call('a', 'GET', '/api/alerts')).j.alerts.find((a) => a.code === 'ransomware'));
+assert.ok((await rep2()).j.commands.find((x) => x.kind === 'release_isolation')); ok('release isolation command');
+await call('a', 'PUT', `/api/customers/${c.j.id}/policy`, { ransom: false });
+assert.equal((await rep2()).j.policy.ransom, false); ok('ransomware guard can be turned off');
+
 // offline cron
 db.prepare('UPDATE devices SET last_seen=last_seen-7200').run();
 const jobs = [];

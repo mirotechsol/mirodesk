@@ -213,3 +213,4 @@ textarea{width:100%;box-sizing:border-box;border:1px solid #D3DBE7;border-radius
 .hp-pill{display:inline-block;min-width:34px;text-align:center;color:#fff;font-weight:800;font-size:12px;border-radius:20px;padding:2px 8px}
 .card.health{display:flex;gap:22px;align-items:center;flex-wrap:wrap}.card.health .hg{text-align:center}.card.health .hl{font-weight:800;font-size:14px;margin-top:-4px}
 .card.health .hr{flex:1;min-width:220px}.card.health ul{margin:0;padding:0 18px 0 0;line-height:1.9}
+.card.isolated{display:flex;gap:16px;align-items:center;justify-content:space-between;flex-wrap:wrap;background:#FDECEC;border:1px solid #F4B4B4;color:#8A1C1C}.card.isolated>div{flex:1;min-width:240px}

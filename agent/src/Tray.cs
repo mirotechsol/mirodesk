@@ -18,6 +18,7 @@ namespace MiroDesk
         string wmKey = "";
         readonly ToolStripMenuItem statusItem, idItem, netItem;
         string lastLock = "off";
+        bool lastIsolated;
 
         public TrayContext()
         {
@@ -65,10 +66,16 @@ namespace MiroDesk
                 idItem.Text = string.IsNullOrEmpty(st.RdId) ? "מזהה תמיכה: —" : "מזהה תמיכה: " + st.RdId;
                 // content filter / internet lock, as set from the console
                 var lk = st.Lock ?? "off";
-                var net = lk == "full" ? "האינטרנט נעול על ידי מרכז הבקרה" : lk == "allow" ? "גלישה לאתרים מאושרים בלבד" :
+                var iso = !string.IsNullOrEmpty(st.Isolated);
+                if (iso != lastIsolated)
+                {
+                    if (iso) icon.ShowBalloonTip(15000, "MiroDesk – אזהרה", "זוהתה פעילות חשודה של כופרה. המחשב נותק מהרשת כדי להגן על הקבצים. פנו לתמיכה.", ToolTipIcon.Error);
+                    lastIsolated = iso; lastLock = lk;
+                }
+                var net = iso ? "⚠ המחשב מבודד – זוהתה פעילות כופרה" : lk == "full" ? "האינטרנט נעול על ידי מרכז הבקרה" : lk == "allow" ? "גלישה לאתרים מאושרים בלבד" :
                     st.Filter == "family" ? "סינון תוכן: משפחתי" : st.Filter == "strict" ? "סינון תוכן: מחמיר" : st.Filter == "security" ? "סינון: אבטחה" : st.Filter == "custom" ? "חסימת אתרים פעילה" : "";
                 netItem.Text = net; netItem.Visible = net != "";
-                if (lk != lastLock)
+                if (lk != lastLock && !iso)
                 {
                     if (lk != "off") icon.ShowBalloonTip(6000, "MiroDesk", lk == "full" ? "הגישה לאינטרנט נחסמה על ידי מרכז הבקרה." : "אפשר לגלוש רק לאתרים שאושרו על ידי מרכז הבקרה.", ToolTipIcon.Info);
                     else if (lastLock != "off") icon.ShowBalloonTip(5000, "MiroDesk", "הגישה לאינטרנט שוחררה.", ToolTipIcon.Info);

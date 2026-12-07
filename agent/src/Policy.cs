@@ -23,9 +23,11 @@ namespace MiroDesk
         public bool allow_uninstall = true;
         public string secret = "";
         public string[] mgmt = new string[0];
+        public bool ransom = true;           // anti-ransomware (decoy files + isolation)
+        public bool isolate;                 // local only: computer isolated after a ransomware hit
 
         public bool FilterActive { get { return filter != "off" || safesearch || block.Length > 0 || @lock != "off"; } }
-        public string Key() { return string.Join("|", filter, safesearch, @lock, protect, allow_uninstall, string.Join(",", block), string.Join(",", allow), string.Join(",", mgmt)); }
+        public string Key() { return string.Join("|", filter, safesearch, @lock, protect, allow_uninstall, string.Join(",", block), string.Join(",", allow), string.Join(",", mgmt), ransom, isolate); }
 
         public static PolicyConfig Load()
         {
@@ -41,7 +43,7 @@ namespace MiroDesk
             {
                 filter = Json.Str(d, "filter"), safesearch = Json.Bool(d, "safesearch"), block = arr("block"), allow = arr("allow"),
                 @lock = Json.Str(d, "lock"), protect = Json.Bool(d, "protect"), allow_uninstall = Json.Bool(d, "allow_uninstall"),
-                secret = Json.Str(d, "secret"), mgmt = arr("mgmt"),
+                secret = Json.Str(d, "secret"), mgmt = arr("mgmt"), ransom = !d.ContainsKey("ransom") || Json.Bool(d, "ransom"),
             };
         }
 
@@ -71,6 +73,8 @@ namespace MiroDesk
         public Dictionary<string, string> OrigDns = new Dictionary<string, string>();    // adapter GUID → "dhcp" or "1.2.3.4,5.6.7.8"
         public List<string[]> RegSet = new List<string[]>();                             // [key, name, previous value or "\0" when absent, kind]
         public bool Firewall, Lockdown, ServiceProtected;
+        public string Isolated = "";      // why the computer is isolated (ransomware); empty = not isolated
+        public long IsolatedAt;
         public static PolicyState Load() { try { return File.Exists(Paths.PolicyState) ? Json.Parse<PolicyState>(File.ReadAllText(Paths.PolicyState)) ?? new PolicyState() : new PolicyState(); } catch { return new PolicyState(); } }
         public void Save() { Util.WriteAtomic(Paths.PolicyState, Json.Write(this)); Util.Protect(Paths.PolicyState); }
     }
@@ -110,6 +114,12 @@ namespace MiroDesk
             {
                 var ps = PolicyState.Load();
                 var errors = new List<string>();
+                if (!string.IsNullOrEmpty(ps.Isolated))
+                {   // isolated after a ransomware hit: everything is blocked except MiroDesk and remote control, until the console releases it
+                    p = Json.Parse<PolicyConfig>(Json.Write(p)) ?? new PolicyConfig();
+                    p.@lock = "full"; p.isolate = true;
+                }
+                try { RansomGuard.Apply(p.ransom); } catch (Exception e) { errors.Add("כופרה: " + e.Message); }
                 try { ApplyProtection(p, ps); } catch (Exception e) { errors.Add("הגנה: " + e.Message); }
                 var key = p.Key();
                 var changed = key != appliedKey;
@@ -125,6 +135,8 @@ namespace MiroDesk
                 st.Filter = p.FilterActive && Proxy != null && Proxy.Running ? (p.filter == "off" ? "custom" : p.filter) : "off";
                 st.Lock = ps.Lockdown ? p.@lock : "off";
                 st.Protected = ps.ServiceProtected;
+                st.Isolated = ps.Isolated ?? "";
+                st.Ransom = RansomGuard.Running;
                 st.PolicyError = string.Join(" · ", errors.Concat(Proxy != null && !string.IsNullOrEmpty(Proxy.Error) ? new[] { Proxy.Error } : new string[0]));
             }
         }
@@ -134,7 +146,24 @@ namespace MiroDesk
             var ps = PolicyState.Load();
             return new Dictionary<string, object> {
                 { "filter", st.Filter }, { "lock", st.Lock }, { "dns", Proxy != null && Proxy.Running }, { "firewall", ps.Firewall || ps.Lockdown },
-                { "protected", ps.ServiceProtected }, { "browsers", ps.RegSet.Count > 0 }, { "error", st.PolicyError } };
+                { "protected", ps.ServiceProtected }, { "browsers", ps.RegSet.Count > 0 }, { "error", st.PolicyError },
+                { "ransom", RansomGuard.Running }, { "isolated", ps.Isolated ?? "" }, { "isolated_at", ps.IsolatedAt } };
+        }
+
+        public static bool IsIsolated { get { return !string.IsNullOrEmpty(PolicyState.Load().Isolated); } }
+
+        /// <summary>Ransomware hit: remember it (survives restarts); the next Apply cuts the network off.</summary>
+        public static void Isolate(string reason)
+        {
+            lock (gate) { var ps = PolicyState.Load(); ps.Isolated = string.IsNullOrEmpty(reason) ? "ransomware" : reason; ps.IsolatedAt = Util.Now(); ps.Save(); appliedKey = ""; }
+            Util.Log("ISOLATED: " + reason);
+        }
+
+        /// <summary>Console released the isolation.</summary>
+        public static void Release()
+        {
+            lock (gate) { var ps = PolicyState.Load(); ps.Isolated = ""; ps.IsolatedAt = 0; ps.Save(); appliedKey = ""; }
+            Util.Log("isolation released");
         }
 
         /// <summary>Undo everything (approved uninstall, or no policy). Safe to call more than once.</summary>
@@ -143,6 +172,7 @@ namespace MiroDesk
             lock (gate)
             {
                 var ps = PolicyState.Load();
+                try { RansomGuard.Stop(); RansomGuard.RemoveCanaries(); } catch { }
                 try { SetServiceProtection(false, ps); } catch (Exception e) { Util.Log("cleanup protect: " + e.Message); }
                 try { StopProxyAndRestoreDns(ps); } catch (Exception e) { Util.Log("cleanup dns: " + e.Message); }
                 try { RemoveFirewall(ps); } catch (Exception e) { Util.Log("cleanup fw: " + e.Message); }
@@ -204,8 +234,8 @@ namespace MiroDesk
             if (p.@lock == "off") Lockdown(false, null, ps);
             else
             {
-                if (p.@lock == "full") Proxy.AllowedIps.Clear();
-                Lockdown(true, p.@lock, ps);
+                if (p.@lock == "full" || p.isolate) Proxy.AllowedIps.Clear();
+                Lockdown(true, p.isolate ? "isolate" : p.@lock, ps);
             }
         }
 
@@ -352,12 +382,14 @@ namespace MiroDesk
                 var host = RustDeskHost.Exe;
                 if (host != null) Netsh("firewall add rule name=\"" + RuleHost + "\" dir=out action=allow program=\"" + host + "\"");
                 Netsh("firewall add rule name=\"" + RuleDhcp + "\" dir=out action=allow protocol=UDP localport=68 remoteport=67");
-                Netsh("firewall add rule name=\"" + RuleLan + "\" dir=out action=allow remoteip=localsubnet");      // printers, file shares
                 Netsh("set allprofiles state on");
                 Netsh("set allprofiles firewallpolicy blockinbound,blockoutbound");
                 ps.Lockdown = true;
                 Util.Log("internet lock on (" + mode + ")");
             }
+            // local network (printers, file shares) stays open, except when the computer is isolated after a ransomware hit
+            DelRule(RuleLan);
+            if (mode != "isolate") Netsh("firewall add rule name=\"" + RuleLan + "\" dir=out action=allow remoteip=localsubnet");
             if (mode == "allow") AllowSites(Proxy != null ? Proxy.AllowedIps.Keys : (IEnumerable<string>)new string[0]);
             else DelRule(RuleSites);
         }

@@ -55,11 +55,13 @@ namespace MiroDesk
             // protection status, when the console turned something on
             var prot = new System.Collections.Generic.List<string>();
             var lk = st.Lock ?? "off";
-            if (lk == "full") prot.Add("🔒 האינטרנט נעול על ידי מרכז הבקרה");
+            if (!string.IsNullOrEmpty(st.Isolated)) prot.Add("⚠ זוהתה פעילות כופרה – המחשב מנותק מהרשת עד לשחרור מהתמיכה");
+            else if (lk == "full") prot.Add("🔒 האינטרנט נעול על ידי מרכז הבקרה");
             else if (lk == "allow") prot.Add("🔒 גלישה לאתרים מאושרים בלבד");
             var flt = st.Filter == "family" ? "משפחתי" : st.Filter == "strict" ? "מחמיר" : st.Filter == "security" ? "אבטחה (אתרים מסוכנים)" : st.Filter == "custom" ? "חסימת אתרים" : "";
             if (flt != "") prot.Add("🛡 סינון תוכן: " + flt);
             if (st.Protected) prot.Add("🛡 הגנה מהסרה פעילה");
+            if (st.Ransom) prot.Add("🛡 הגנת כופרה פעילה");
             if (prot.Count > 0)
             {
                 flow.Controls.Add(new Label { Text = "מצב הגנה", AutoSize = true, ForeColor = Color.FromArgb(242, 169, 0), Font = new Font("Segoe UI", 10f, FontStyle.Bold), Margin = new Padding(0, 10, 0, 2) });

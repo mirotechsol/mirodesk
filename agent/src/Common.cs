@@ -73,6 +73,8 @@ namespace MiroDesk
         public string Filter = "off";   // content filter actually applied
         public string Lock = "off";     // internet lock actually applied
         public bool Protected;          // uninstall protection active
+        public bool Ransom;             // anti-ransomware watching
+        public string Isolated = "";    // isolated after a ransomware hit (reason), until the console releases it
         public string PolicyError = "";
         public string ReportUrl = "";   // service-call page for this computer (tray: פתיחת קריאה)
         public string SupportPhone = "";

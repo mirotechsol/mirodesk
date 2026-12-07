@@ -232,6 +232,7 @@ function healthOf(d) {
     const pct = (d.disk_free_gb / d.disk_total_gb) * 100;
     if (pct < 3) minus(40, `דיסק כמעט מלא (${Math.round(pct)}% פנוי)`); else if (pct < 10) minus(20, `מעט מקום בדיסק (${Math.round(pct)}% פנוי)`); else if (pct < 20) minus(8, `מקום בדיסק מתמעט (${Math.round(pct)}% פנוי)`);
   }
+  if (codes.includes('ransomware')) minus(60, 'זוהתה פעילות כופרה – המחשב מבודד');
   if (codes.includes('smart_fail')) minus(40, 'הדיסק מדווח על תקלה (SMART)');
   if (codes.includes('av_off')) minus(30, 'האנטי-וירוס כבוי');
   if (d.ram_pct >= 95) minus(15, `זיכרון מלא (${Math.round(d.ram_pct)}%)`); else if (d.ram_pct >= 85) minus(8, `זיכרון עמוס (${Math.round(d.ram_pct)}%)`);
@@ -349,9 +350,10 @@ function normPolicy(p = {}) {
     allow: cleanDomains(p.allow),
     lock: LOCK_LEVELS.includes(p.lock) ? p.lock : 'off',
     protect: bool(p.protect, true),
+    ransom: bool(p.ransom, true),
   };
 }
-const customerPolicy = (c) => normPolicy({ filter: c?.pol_filter, safesearch: c?.pol_safesearch, cats: c?.pol_cats, block: c?.pol_block, allow: c?.pol_allow, lock: c?.pol_lock, protect: c?.pol_protect });
+const customerPolicy = (c) => normPolicy({ filter: c?.pol_filter, safesearch: c?.pol_safesearch, cats: c?.pol_cats, block: c?.pol_block, allow: c?.pol_allow, lock: c?.pol_lock, protect: c?.pol_protect, ransom: c?.pol_ransom });
 const jparse = (s, d = null) => { try { return s ? JSON.parse(s) : d; } catch { return d; } };
 // a PC may override single keys of its customer's policy (e.g. only the internet lock)
 const deviceOverride = (d) => { const o = jparse(d?.policy); return o && typeof o === 'object' ? o : null; };
@@ -364,7 +366,7 @@ function agentPolicy(env, dev, c, s, origin) {
   for (const a of p.allow) block.delete(a);
   return {
     filter: p.filter, safesearch: p.safesearch || p.filter === 'family' || p.filter === 'strict', block: [...block], allow: p.allow, lock: p.lock,
-    protect: p.protect, allow_uninstall: !p.protect || (dev.unlock_until || 0) > now(), secret: dev.uninst_secret || '',
+    protect: p.protect, ransom: p.ransom, allow_uninstall: !p.protect || (dev.unlock_until || 0) > now(), secret: dev.uninst_secret || '',
     mgmt: [hostOf(origin), hostOf(env.RD_SERVER || s.rd_server || '')].filter(Boolean),
   };
 }
@@ -653,7 +655,7 @@ async function notifyUsers(env, userIds, note) {
 }
 
 // ---------- agent API ----------
-async function agentApi(req, env, path, url) {
+async function agentApi(req, env, path, url, ctx) {
   const M = req.method;
   const s = await cfg(env);
   if (M === 'POST' && path === '/api/agent/enroll') {
@@ -717,6 +719,16 @@ async function agentApi(req, env, path, url) {
       await setAlert(env, dev, 'uninstalled', true, 'info', `${dev.label || dev.hostname || 'מחשב'}: התוכנה הוסרה (${b.how === 'code' ? 'בקוד הסרה' : 'באישור מהקונסול'})`);
       await run(env, 'INSERT INTO audit_log(ts,user_id,ip,action,target,details) VALUES(?,?,?,?,?,?)', now(), null, ipOf(req), 'agent_uninstalled', dev.hostname, JSON.stringify({ how: str(b.how, 20) }));
     }
+    if (b.type === 'ransomware') {
+      // decoy files were touched / mass renames: the agent already killed the writers and cut the PC off the network
+      const name = dev.label || dev.hostname || 'מחשב';
+      const killed = (Array.isArray(b.killed) ? b.killed : []).slice(0, 5).map((x) => str(x, 120));
+      await setAlert(env, dev, 'ransomware', true, 'critical', `${name}: זוהתה פעילות כופרה – המחשב נותק מהרשת${killed.length ? ' (נעצר: ' + killed.join(', ') + ')' : ''}`);
+      await run(env, 'INSERT INTO audit_log(ts,user_id,ip,action,target,details) VALUES(?,?,?,?,?,?)', now(), null, ipOf(req), 'ransomware_detected', dev.hostname, JSON.stringify({ what: str(b.what, 300), killed }));
+      const c = await first(env, 'SELECT name FROM customers WHERE id=?', dev.customer_id);
+      const p = pushAll(env, { title: `⚠ כופרה – ${name}${c ? ' · ' + c.name : ''}`, body: 'זוהתה פעילות חשודה. המחשב נותק מהרשת עד לשחרור מהקונסול.', url: `/#/devices/${dev.id}` }).catch(() => {});
+      if (ctx) ctx.waitUntil(p); else await p;
+    }
     return J({ ok: true });
   }
   if (M === 'POST' && path === '/api/agent/report') {
@@ -729,7 +741,8 @@ async function agentApi(req, env, path, url) {
     if (b.policy_status && typeof b.policy_status === 'object') {
       const ps = b.policy_status;
       await run(env, 'UPDATE devices SET pol_status=? WHERE id=?', JSON.stringify({ filter: str(ps.filter, 20), lock: str(ps.lock, 20), dns: !!ps.dns, firewall: !!ps.firewall,
-        protected: !!ps.protected, browsers: !!ps.browsers, error: str(ps.error, 300), ts: t }), dev.id);
+        protected: !!ps.protected, browsers: !!ps.browsers, ransom: !!ps.ransom, isolated: str(ps.isolated, 100), isolated_at: num(ps.isolated_at) || null,
+        error: str(ps.error, 300), ts: t }), dev.id);
     }
     // blocked sites since the last report: { domain: count }
     if (b.blocked && typeof b.blocked === 'object') {
@@ -934,7 +947,7 @@ async function handle(req, env, ctx) {
   // service-call page (tray → פתיחת קריאה), like OmniPrint's QR page
   if ((m = path.match(/^\/r\/([a-z0-9]{20})(?:\/(cancel|logo))?$/))) return reportPage(req, env, ctx, m[1], origin, m[2], url);
   if (path === '/api/agent/ping') return J({ ok: true, service: 'mirodesk', time: now() });
-  if (path.startsWith('/api/agent/')) return agentApi(req, env, path, url);
+  if (path.startsWith('/api/agent/')) return agentApi(req, env, path, url, ctx);
   if (!path.startsWith('/api/')) return STATIC['/index.html'] ? new Response(STATIC['/index.html'].body, { headers: { 'content-type': 'text/html; charset=utf-8' } }) : err('not found', 404);
 
   // ----- auth -----
@@ -1229,8 +1242,8 @@ async function handle(req, env, ctx) {
     const b = await body(req);
     const p = normPolicy({ ...customerPolicy(c), ...b });
     if (!p.protect && !isAdmin) return err('רק מנהל יכול לבטל הגנה מהסרה', 403);
-    await run(env, 'UPDATE customers SET pol_filter=?, pol_safesearch=?, pol_cats=?, pol_block=?, pol_allow=?, pol_lock=?, pol_protect=? WHERE id=?',
-      p.filter, p.safesearch ? 1 : 0, p.cats.join(','), p.block.join('\n'), p.allow.join('\n'), p.lock, p.protect ? 1 : 0, c.id);
+    await run(env, 'UPDATE customers SET pol_filter=?, pol_safesearch=?, pol_cats=?, pol_block=?, pol_allow=?, pol_lock=?, pol_protect=?, pol_ransom=? WHERE id=?',
+      p.filter, p.safesearch ? 1 : 0, p.cats.join(','), p.block.join('\n'), p.allow.join('\n'), p.lock, p.protect ? 1 : 0, p.ransom ? 1 : 0, c.id);
     await run(env, 'UPDATE devices SET wake_at=? WHERE customer_id=?', now(), c.id);
     await audit(env, req, user, 'policy_customer', c.name, { filter: p.filter, lock: p.lock, protect: p.protect, cats: p.cats, block: p.block.length, allow: p.allow.length });
     return J({ ok: true, policy: p });
@@ -1314,7 +1327,7 @@ async function handle(req, env, ctx) {
     await audit(env, req, user, 'uninstall_code', d.label || d.hostname);
     return J({ ok: true, code: await uninstallCode(d.uninst_secret, win), valid_until: (win + 2) * 600 });
   }
-  if (M === 'POST' && (m = path.match(/^\/api\/devices\/(\d+)\/(remote|refresh|rotate|message)$/))) {
+  if (M === 'POST' && (m = path.match(/^\/api\/devices\/(\d+)\/(remote|refresh|rotate|message|release)$/))) {
     const d = await first(env, 'SELECT * FROM devices WHERE id=? AND revoked=0', +m[1]);
     if (!d) return err('המחשב לא נמצא', 404);
     const t = now();
@@ -1334,6 +1347,15 @@ async function handle(req, env, ctx) {
     }
     if (m[2] === 'refresh') { await cmd('inventory'); return J({ ok: true }); }
     if (m[2] === 'rotate') { await cmd('rd_rotate'); return J({ ok: true }); }
+    if (m[2] === 'release') {
+      // ransomware isolation: reconnect the PC (only after the technician checked it)
+      await run(env, `DELETE FROM commands WHERE device_id=? AND kind='release_isolation' AND delivered_at IS NULL`, d.id);
+      await cmd('release_isolation');
+      await run(env, 'UPDATE devices SET wake_at=? WHERE id=?', t, d.id);
+      await setAlert(env, d, 'ransomware', false);
+      await audit(env, req, user, 'isolation_released', d.label || d.hostname);
+      return J({ ok: true });
+    }
     if (m[2] === 'message') {
       const b = await body(req);
       if (!String(b.text || '').trim()) return err('יש להזין הודעה');

@@ -51,6 +51,13 @@ namespace MiroDesk
             policy = PolicyConfig.Load();
             if (policy != null) { try { Enforcer.Apply(policy, state); } catch (Exception e) { Util.Log("policy at start: " + e.Message); } }
             Gate.OnUninstall = how => { try { using (var c = new Cloud(AgentConfig.Load(), 15)) c.Post("api/agent/event", new Dictionary<string, object> { { "type", "uninstall" }, { "how", how } }); } catch { } };
+            RansomGuard.OnDetect = (what, killed) =>
+            {
+                Enforcer.Isolate(what);
+                try { if (policy != null) Enforcer.Apply(policy, state); state.Save(); } catch (Exception e) { Util.Log("isolate: " + e.Message); }
+                try { using (var c = new Cloud(AgentConfig.Load(), 20)) c.Post("api/agent/event", new Dictionary<string, object> { { "type", "ransomware" }, { "what", what }, { "killed", killed ?? new string[0] } }); }
+                catch (Exception e) { Util.Log("ransomware event: " + e.Message); }
+            };
             new Thread(() => Gate.Loop(stop)) { IsBackground = true, Name = "gate" }.Start();
             new Thread(WaitLoop) { IsBackground = true, Name = "wait" }.Start();
             while (!stop.WaitOne(0))
@@ -226,6 +233,10 @@ namespace MiroDesk
                 {
                     case "inventory": inventoryNow = true; break;
                     case "update": updateNow = true; res = Updater.IsNewer(state.LatestVersion) ? "updating" : "up to date"; break;
+                    case "release_isolation":
+                        Enforcer.Release();
+                        if (policy != null) Enforcer.Apply(policy, state);
+                        res = "released"; break;
                     case "rd_rotate": RotatePassword(); ok = pendingRdPassword != null; break;
                     case "message":
                         var p = Json.Sub(c, "payload");

@@ -59,6 +59,7 @@ CREATE TABLE IF NOT EXISTS customers (
   pol_allow TEXT,                             -- always-allowed domains (and the only ones allowed when pol_lock='allow')
   pol_lock TEXT NOT NULL DEFAULT 'off',       -- internet lock: off | allow (allowed sites only) | full (no internet)
   pol_protect INTEGER NOT NULL DEFAULT 1,     -- uninstall protection
+  pol_ransom INTEGER NOT NULL DEFAULT 1,      -- anti-ransomware (decoy files + isolation)
   report_token TEXT,                          -- service-call page /r/<token> (tray: פתיחת קריאה)
   created_at INTEGER NOT NULL
 );
