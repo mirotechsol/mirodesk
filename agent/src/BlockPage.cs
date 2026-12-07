@@ -10,7 +10,7 @@ namespace MiroDesk
     /// <summary>
     /// Branded "site blocked" page. Blocked names resolve to 127.77.77.77 (a private loopback address, so nothing else on
     /// the PC listens there) and this tiny web server answers on port 80 with a Hebrew notice and the MiroTech logo
-    /// (no phone number, by the owner's request). Encrypted (https) addresses can't show our page without a certificate, so the
+    /// (no phone number, by the owner's request); the wording depends on why the name was blocked. Encrypted (https) addresses can't show our page without a certificate, so the
     /// browser shows its own "can't connect" error there; Chrome and Edge fall back to http for typed addresses and show it.
     /// </summary>
     public static class BlockPage
@@ -71,20 +71,62 @@ namespace MiroDesk
 
         static string E(string s) { return WebUtility.HtmlEncode(s ?? ""); }
 
-        const string Logo = @"<svg xmlns=""http://www.w3.org/2000/svg"" viewBox=""0 0 512 512"" width=""72"" height=""72""><rect width=""512"" height=""512"" rx=""112"" fill=""#11243E""/><defs><linearGradient id=""brandGrad"" x1=""0%"" y1=""0%"" x2=""100%"" y2=""0%""><stop offset=""0%"" stop-color=""#2596FF""/><stop offset=""50%"" stop-color=""#5889C8""/><stop offset=""100%"" stop-color=""#FF8319""/></linearGradient><linearGradient id=""chinGrad"" gradientUnits=""userSpaceOnUse"" x1=""64"" y1=""0"" x2=""448"" y2=""0""><stop offset=""0%"" stop-color=""#2596FF""/><stop offset=""50%"" stop-color=""#5889C8""/><stop offset=""100%"" stop-color=""#FF8319""/></linearGradient></defs><rect x=""64"" y=""88"" width=""384"" height=""256"" rx=""24"" ry=""24"" fill=""none"" stroke=""url(#brandGrad)"" stroke-width=""18"" stroke-linejoin=""round""/><line x1=""64"" y1=""296"" x2=""448"" y2=""296"" stroke=""url(#chinGrad)"" stroke-width=""16""/><path d=""M 212 344 C 212 380, 196 404, 168 416 L 344 416 C 316 404, 300 380, 300 344"" fill=""none"" stroke=""url(#brandGrad)"" stroke-width=""18"" stroke-linecap=""round"" stroke-linejoin=""round""/><g transform=""translate(226, 192)"" fill=""none"" stroke=""#FFFFFF"" stroke-width=""11"" stroke-linecap=""round"" stroke-linejoin=""round""><circle cx=""0"" cy=""0"" r=""20""/><path d=""M -8 -48 L 8 -48 L 11 -36 A 38 38 0 0 1 22 -31 L 33 -37 L 44 -26 L 37 -15 A 38 38 0 0 1 42 -4 L 54 -1 L 54 15 L 42 18 A 38 38 0 0 1 37 29 L 44 40 L 33 51 L 22 44 A 38 38 0 0 1 11 49 L 8 61 L -8 61 L -11 49 A 38 38 0 0 1 -22 44 L -33 51 L -44 40 L -37 29 A 38 38 0 0 1 -42 18 L -54 15 L -54 -1 L -42 -4 A 38 38 0 0 1 -37 -15 L -44 -26 L -33 -37 L -22 -31 A 38 38 0 0 1 -11 -36 Z"" transform=""translate(0, -6.5) scale(0.88)""/></g><g transform=""translate(278, 192) rotate(45)"" fill=""none"" stroke=""#FFFFFF"" stroke-width=""11"" stroke-linecap=""round"" stroke-linejoin=""round""><rect x=""-12"" y=""6"" width=""24"" height=""48"" rx=""10"" fill=""#11243E"" stroke=""#FFFFFF"" stroke-width=""11""/><line x1=""0"" y1=""6"" x2=""0"" y2=""-42""/><polygon points=""-5,-42 5,-42 3,-54 -3,-54"" fill=""#FFFFFF"" stroke=""#FFFFFF"" stroke-width=""4""/></g></svg>";
+        const string Logo = @"<svg xmlns=""http://www.w3.org/2000/svg"" viewBox=""0 0 120 120"" width=""76"" height=""76""><rect width=""120"" height=""120"" rx=""28"" fill=""#11243E""/><g stroke-opacity="".22"" stroke=""#fff"" stroke-width=""2.5""><line x1=""33"" y1=""33"" x2=""87"" y2=""33""/><line x1=""25"" y1=""89"" x2=""95"" y2=""89""/></g><g fill=""none"" stroke-width=""8"" stroke-linecap=""round"" stroke-linejoin=""round""><polyline points=""25,89 33,33 60,64"" stroke=""#2596FF""/><polyline points=""60,64 87,33 95,89"" stroke=""#FF8319""/></g><g stroke=""#11243E"" stroke-width=""3.5""><circle cx=""25"" cy=""89"" r=""9"" fill=""#2596FF""/><circle cx=""33"" cy=""33"" r=""9"" fill=""#2596FF""/><circle cx=""87"" cy=""33"" r=""9"" fill=""#FF8319""/><circle cx=""95"" cy=""89"" r=""9"" fill=""#FF8319""/><circle cx=""60"" cy=""64"" r=""10.5"" fill=""#fff""/></g></svg>";
 
-        /// <summary>Wording requested by the owner: no phone number, only the organization notice and the MiroTech logo.</summary>
+        // why each name was blocked (filled by the resolver): policy | allow | lock | adult | danger
+        static readonly System.Collections.Concurrent.ConcurrentDictionary<string, string> reasons = new System.Collections.Concurrent.ConcurrentDictionary<string, string>(StringComparer.OrdinalIgnoreCase);
+        public static void Note(string host, string reason)
+        {
+            host = (host ?? "").TrimEnd('.');
+            if (host == "") return;
+            if (reasons.Count > 5000) reasons.Clear();
+            reasons[host] = reason;
+        }
+
         static string Html(string host)
         {
-            return "<!DOCTYPE html><html lang=\"he\" dir=\"rtl\"><head><meta charset=\"utf-8\"><meta name=\"viewport\" content=\"width=device-width,initial-scale=1\"><title>האתר נחסם</title><style>"
+            string reason; if (!reasons.TryGetValue(host ?? "", out reason)) reason = "policy";
+            var st = AgentState.Load();
+            if (!string.IsNullOrEmpty(st.Isolated)) reason = "lock";
+            string icon, title, sub, text; var canAsk = true;
+            switch (reason)
+            {
+                case "adult":
+                    icon = "&#9940;"; title = "תוכן בלתי הולם – הגישה אינה מורשית";
+                    sub = "האתר מכיל תוכן שאינו תואם את ערכי הארגון\\המוסד.";
+                    text = "הגישה לאתר חסומה לצמיתות ואינה ניתנת לפתיחה. ניסיון הגלישה נרשם במערכת.";
+                    canAsk = false; break;
+                case "danger":
+                    icon = "&#9888;&#65039;"; title = "עצרנו אתר מסוכן";
+                    sub = "האתר זוהה כמתחזה או כמפיץ תוכנות זדוניות.";
+                    text = "מירוטק פתרונות שומרים על המחשב ועל הפרטים שלך. אם בכל זאת נראה לך שזו טעות, שלחו לנו את הכתובת ונבדוק.";
+                    break;
+                case "lock":
+                    icon = "&#128274;"; title = "הגישה לאינטרנט נעולה כרגע";
+                    sub = "במחשב זה הגלישה הופסקה במדיניות הארגון\\המוסד.";
+                    text = "צריכים לגלוש לאתר מסוים? שלחו לנו את הכתובת ונבדוק.";
+                    break;
+                default:
+                    icon = "&#128737;&#65039;"; title = "מירוטק פתרונות שומרים ומגנים עליך";
+                    sub = reason == "allow" ? "במחשב זה אפשר לגלוש רק לאתרים שאושרו מראש." : "האתר הזה נחסם במדיניות הארגון\\המוסד אליו אתה משתייך.";
+                    text = "בטוחים שהמקום שניסיתם לגלוש אליו בטוח? שלחו לנו את הכתובת ונבדוק.";
+                    break;
+            }
+            var ask = canAsk && !string.IsNullOrEmpty(st.ReportUrl)
+                ? "<a class=\"b\" href=\"" + E(st.ReportUrl + "&site=" + Uri.EscapeDataString(host ?? "")) + "\">לחצו כאן לבדיקה ופתיחה</a>" : "";
+            return "<!DOCTYPE html><html lang=\"he\" dir=\"rtl\"><head><meta charset=\"utf-8\"><meta name=\"viewport\" content=\"width=device-width,initial-scale=1\"><title>" + (reason == "adult" ? "הגישה אינה מורשית" : "האתר נחסם") + "</title><style>"
                 + "body{margin:0;min-height:100vh;display:flex;align-items:center;justify-content:center;background:#F4F6FA;font-family:Heebo,'Segoe UI',Arial,sans-serif;color:#13294B}"
-                + ".c{background:#fff;border:1px solid #E3E8F1;border-radius:16px;max-width:480px;width:90%;padding:36px 32px 28px;text-align:center;box-shadow:0 10px 30px rgba(19,41,75,.08)}"
-                + "svg{display:block;margin:0 auto 18px}h1{font-size:22px;line-height:1.5;margin:0 0 10px}.h{direction:ltr;font-weight:700;color:#1D6FE0;word-break:break-all;margin:0 0 6px}"
-                + ".f{margin-top:24px;padding-top:16px;border-top:1px solid #E3E8F1;font-family:Poppins,'Segoe UI',Arial,sans-serif;font-weight:700;font-size:15px;letter-spacing:-.01em}.f .a{color:#1D6FE0}.f .b{color:#F7801A}.f small{display:block;font-weight:400;font-size:11px;color:#9AA7BB;margin-top:2px}"
+                + ".c{background:#fff;border:1px solid #E3E8F1;border-radius:18px;max-width:500px;width:90%;padding:34px 32px 26px;text-align:center;box-shadow:0 12px 34px rgba(19,41,75,.09)}"
+                + (reason == "adult" ? ".c{border-top:5px solid #DC2626}" : reason == "danger" ? ".c{border-top:5px solid #F2A900}" : ".c{border-top:5px solid #1D6FE0}")
+                + "svg{display:block;margin:0 auto 16px}.e{font-size:30px;margin-bottom:6px}h1{font-size:23px;line-height:1.4;margin:0 0 8px}.u{font-weight:600;margin:0 0 8px}"
+                + ".h{direction:ltr;display:inline-block;background:#F6F8FB;border:1px solid #E3E8F1;border-radius:8px;padding:4px 12px;font-weight:700;color:#1D6FE0;word-break:break-all;margin:6px 0 14px}"
+                + "p{color:#5A6B85;margin:0 0 8px;line-height:1.65}.b{display:inline-block;margin-top:10px;background:#F7801A;color:#fff;font-weight:700;text-decoration:none;padding:11px 24px;border-radius:11px}.b:hover{background:#E36F0C}"
+                + ".f{margin-top:24px;padding-top:14px;border-top:1px solid #E3E8F1;display:flex;align-items:center;justify-content:center;gap:8px;font-family:Poppins,'Segoe UI',Arial,sans-serif;font-weight:700;font-size:16px;letter-spacing:-.01em}.f .a{color:#13294B}.f .o{color:#F7801A}.f small{font-weight:400;font-size:11px;color:#9AA7BB;letter-spacing:.12em;margin-right:4px}"
                 + "</style></head><body><div class=\"c\">" + Logo
-                + "<h1>דף זה נחסם במדיניות הארגון\\המוסד אליו אתה משתייך.<br>אנא פנה למנהל.</h1>"
+                + "<div class=\"e\">" + icon + "</div><h1>" + title + "</h1><p class=\"u\">" + sub + "</p>"
                 + (host != "" ? "<div class=\"h\">" + E(host) + "</div>" : "")
-                + "<div class=\"f\" dir=\"ltr\"><span class=\"a\">Miro</span><span class=\"b\">Tech</span><small>Mirotech Solutions</small></div></div></body></html>";
+                + "<p>" + text + "</p>" + ask
+                + "<div class=\"f\" dir=\"ltr\"><span><span class=\"a\">Miro</span><span class=\"o\">tech</span></span><small>SOLUTIONS</small></div></div></body></html>";
         }
     }
 }

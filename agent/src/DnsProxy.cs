@@ -19,6 +19,7 @@ namespace MiroDesk
         public string Lock = "off";          // off | allow | full
         public bool SafeSearch;
         public bool Strict;
+        public string Level = "off";         // filter level (why the upstream resolver blocked a name)
         public IPAddress[] Upstream = new IPAddress[0];   // filtering resolvers for the chosen level
         public IPAddress[] Local = new IPAddress[0];      // the network's own DNS (domain controller, router) for local names
         public string[] LocalSuffixes = new string[0];
@@ -159,6 +160,7 @@ namespace MiroDesk
             {
                 case Verdict.Block:
                     Blocked.AddOrUpdate(name, 1, (k, n) => n + 1);
+                    BlockPage.Note(name, R.Lock == "full" ? "lock" : R.Lock == "allow" && !Match(R.Allow, name.TrimEnd('.').ToLowerInvariant()) ? "allow" : "policy");
                     return BlockResponse(q, qtype, qend);
                 case Verdict.Local:
                     return Forward(q, R.Local.Length > 0 ? R.Local : R.Upstream, overTcp) ?? Servfail(q, qend);
@@ -166,6 +168,13 @@ namespace MiroDesk
                     return SafeAnswer(q, qtype, qend, safe, R) ?? Servfail(q, qend);
                 default:
                     var r = Forward(q, R.Upstream, overTcp) ?? Servfail(q, qend);
+                    // the filtering resolver blocks with 0.0.0.0 / :: → show our page with the right wording
+                    if (R.Level != "off" && UpstreamBlocked(r))
+                    {
+                        Blocked.AddOrUpdate(name, 1, (k, n) => n + 1);
+                        BlockPage.Note(name, R.Level == "security" ? "danger" : "adult");
+                        return BlockResponse(q, qtype, qend);
+                    }
                     if (R.Lock == "allow" && OnNewAllowedIps != null) CollectIps(r);
                     return r;
             }
@@ -359,6 +368,16 @@ namespace MiroDesk
                 if ((l & 0xC0) == 0xC0) return p + 2;
                 p += 1 + l;
             }
+        }
+
+        static bool UpstreamBlocked(byte[] r)
+        {
+            try
+            {
+                var recs = Records(r).Where(a => a.Item1 == 1 || a.Item1 == 28).ToList();
+                return recs.Count > 0 && recs.All(a => a.Item2.All(b => b == 0));
+            }
+            catch { return false; }
         }
 
         void CollectIps(byte[] r)

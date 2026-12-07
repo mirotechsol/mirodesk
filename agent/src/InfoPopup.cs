@@ -48,6 +48,20 @@ namespace MiroDesk
                 ForeColor = st.Revoked ? Color.Silver : ok ? Color.FromArgb(74, 222, 128) : Color.FromArgb(248, 113, 113),
                 AutoSize = true, Font = new Font("Segoe UI", 9.5f, FontStyle.Bold), Margin = new Padding(0, 0, 0, 6)
             });
+
+            // computer health (same score as the console gauge)
+            if (st.Health >= 0 && !st.Revoked)
+            {
+                var row = new FlowLayoutPanel { AutoSize = true, WrapContents = false, RightToLeft = RightToLeft.Yes, Margin = new Padding(0, 2, 0, 8), BackColor = BackColor };
+                row.Controls.Add(new HealthGauge(st.Health, st.HealthLevel) { Margin = new Padding(0) });
+                var txt = new FlowLayoutPanel { FlowDirection = FlowDirection.TopDown, AutoSize = true, WrapContents = false, RightToLeft = RightToLeft.Yes, Margin = new Padding(10, 4, 0, 0), BackColor = BackColor };
+                txt.Controls.Add(new Label { Text = "בריאות המחשב: " + (st.HealthLevel == "good" ? "תקין" : st.HealthLevel == "fair" ? "סביר" : "דורש טיפול"), AutoSize = true, Font = new Font("Segoe UI", 10f, FontStyle.Bold), ForeColor = HealthGauge.ColorOf(st.HealthLevel), Margin = new Padding(0, 0, 0, 2) });
+                var why = st.HealthWhy ?? new string[0];
+                if (why.Length == 0) txt.Controls.Add(new Label { Text = "הכל תקין: דיסק, זיכרון, מעבד ואנטי-וירוס", AutoSize = true, Font = new Font("Segoe UI", 8.5f), ForeColor = Color.FromArgb(201, 211, 227), Margin = new Padding(0) });
+                foreach (var w in why) txt.Controls.Add(new Label { Text = "• " + w, AutoSize = true, MaximumSize = new Size(230, 0), Font = new Font("Segoe UI", 8.5f), ForeColor = Color.FromArgb(201, 211, 227), Margin = new Padding(0) });
+                row.Controls.Add(txt);
+                flow.Controls.Add(row);
+            }
             var lines = WatermarkWindow.InfoLines(WatermarkConfig.Load());
             for (int i = 0; i < lines.Count; i++)
                 flow.Controls.Add(new Label { Text = lines[i], AutoSize = true, Font = new Font("Segoe UI", i == 0 ? 10.5f : 10f, i == 0 ? FontStyle.Bold : FontStyle.Regular), Margin = new Padding(0, 2, 0, 2) });
@@ -108,6 +122,37 @@ namespace MiroDesk
             closedAt = DateTime.Now;
             if (current == this) current = null;
             base.OnFormClosed(e);
+        }
+    }
+
+    /// <summary>Half-circle gauge 0–100, colored like the console (green / amber / red).</summary>
+    public class HealthGauge : Control
+    {
+        readonly int score; readonly string level;
+        public static Color ColorOf(string level) { return level == "good" ? Color.FromArgb(74, 222, 128) : level == "fair" ? Color.FromArgb(242, 169, 0) : Color.FromArgb(248, 113, 113); }
+        public HealthGauge(int score, string level)
+        {
+            this.score = Math.Max(0, Math.Min(100, score)); this.level = level;
+            Size = new Size(76, 50);
+            SetStyle(ControlStyles.AllPaintingInWmPaint | ControlStyles.OptimizedDoubleBuffer | ControlStyles.UserPaint, true);
+        }
+        protected override void OnPaint(PaintEventArgs e)
+        {
+            var g = e.Graphics;
+            g.SmoothingMode = System.Drawing.Drawing2D.SmoothingMode.AntiAlias;
+            g.Clear(Parent != null ? Parent.BackColor : Color.FromArgb(17, 36, 62));
+            var r = new Rectangle(6, 6, Width - 12, (Width - 12));
+            using (var bg = new Pen(Color.FromArgb(45, 66, 98), 8) { StartCap = System.Drawing.Drawing2D.LineCap.Round, EndCap = System.Drawing.Drawing2D.LineCap.Round })
+                g.DrawArc(bg, r, 180, 180);
+            using (var fg = new Pen(ColorOf(level), 8) { StartCap = System.Drawing.Drawing2D.LineCap.Round, EndCap = System.Drawing.Drawing2D.LineCap.Round })
+                if (score > 0) g.DrawArc(fg, r, 180, 180f * score / 100);
+            using (var f = new Font("Segoe UI", 12f, FontStyle.Bold))
+            using (var b = new SolidBrush(Color.White))
+            {
+                var t = score.ToString();
+                var sz = g.MeasureString(t, f);
+                g.DrawString(t, f, b, (Width - sz.Width) / 2, Height - sz.Height - 1);
+            }
         }
     }
 }

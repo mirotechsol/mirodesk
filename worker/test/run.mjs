@@ -184,6 +184,8 @@ assert.match(pr.report_url, /\/r\/[a-z0-9]{20}\?pc=\d+&src=tray$/); ok('agent ge
 const rpath = pr.report_url.replace('https://desk.test', '');
 const form1 = await call('y', 'GET', rpath);
 assert.equal(form1.s, 200); assert.ok(String(form1.j).includes('DESKTOP-7QX2')); ok('service-call page shows this computer');
+const form2 = String((await call('y', 'GET', rpath + '&site=www.TikTok.com"><x')).j);
+assert.ok(form2.includes('value="site" checked') && form2.includes('www.tiktok.comx') && !form2.includes('"><x')); ok('block page opens a site request');
 const tok = rpath.split('/r/')[1].split('?')[0];
 const pcId = rpath.match(/pc=(\d+)/)[1];
 let rf = new FormData(); rf.set('issue', 'network'); rf.set('name', 'ד'); rf.set('phone', '050-1234567'); rf.set('device_id', pcId);
@@ -216,6 +218,7 @@ assert.equal((await rep2()).j.policy.lock, 'off'); ok('internet lock wakes the a
 
 // anti-ransomware: on by default, event → critical alert + push, console releases the isolation
 assert.equal((await rep2()).j.policy.ransom, true); ok('ransomware guard on by default');
+assert.ok((await rep2()).j.health.score > 0); ok('report returns health for the tray');
 assert.equal((await call('x', 'POST', '/api/agent/event', { type: 'ransomware', what: 'decoy changed', killed: ['evil.exe (4120)'] }, AH2)).s, 200);
 let dv2 = (await call('a', 'GET', '/api/devices')).j.devices.find((x) => x.hostname === 'DESKTOP-7QX2');
 assert.ok((await call('a', 'GET', '/api/alerts')).j.alerts.find((a) => a.code === 'ransomware' && a.severity === 'critical'));

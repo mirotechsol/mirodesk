@@ -448,7 +448,7 @@ const DEFAULT_ISSUES = [
   { id: 'slow', label: 'המחשב איטי / נתקע', icon: 'slow' }, { id: 'network', label: 'אין אינטרנט / רשת', icon: 'network' },
   { id: 'error', label: 'הודעת שגיאה על המסך', icon: 'error' }, { id: 'app', label: 'בעיה בתוכנה', icon: 'app' },
   { id: 'mail', label: 'בעיה במייל', icon: 'mail' }, { id: 'print', label: 'בעיה בהדפסה', icon: 'print' },
-  { id: 'virus', label: 'חשד לווירוס / פריצה', icon: 'virus' }, { id: 'other', label: 'אחר', icon: 'other' },
+  { id: 'virus', label: 'חשד לווירוס / פריצה', icon: 'virus' }, { id: 'site', label: 'בקשה לפתיחת אתר חסום', icon: 'network' }, { id: 'other', label: 'אחר', icon: 'other' },
 ];
 const ico = (name, size = 26) => `<svg width="${size}" height="${size}" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="${ISSUE_ICONS[name] || ISSUE_ICONS.other}"/></svg>`;
 async function ensureReportToken(env, c) {
@@ -583,6 +583,9 @@ async function reportPage(req, env, ctx, token, origin, sub, url) {
   const devices = await all(env, 'SELECT id, hostname, label, local_ip FROM devices WHERE customer_id=? AND revoked=0 ORDER BY COALESCE(label,hostname)', c.id);
   const pc = devices.find((x) => x.id === num(url.searchParams.get('pc')));
   const fromTray = url.searchParams.get('src') === 'tray';
+  // from the block page on the PC: "send us the address and we'll check"
+  const site = String(url.searchParams.get('site') || '').toLowerCase().replace(/[^a-z0-9.-]/g, '').slice(0, 253);
+  const pre = site ? 'site' : issues[0].id;
   const mine = [];
   for (const k of openCallsFromCookies(req)) {
     const call = await first(env, `SELECT id, title, status, created_at, cancel_token FROM service_calls WHERE id=? AND customer_id=? AND status IN ('open','accepted')`, k.id, c.id);
@@ -599,9 +602,9 @@ async function reportPage(req, env, ctx, token, origin, sub, url) {
   return html(reportShell('פתיחת קריאת שירות', `${mineHtml}<form method="post" action="/r/${token}" enctype="multipart/form-data" id="rf">${machines}
     <input type="hidden" name="src" value="${fromTray ? 'tray' : 'web'}">
     <div class="card"><div class="step"><b>${++n}</b>מה קרה?</div><div class="grid">
-      ${issues.map((x, i) => `<label class="tile"><input type="radio" name="issue" value="${esc(x.id)}" ${i === 0 ? 'checked' : ''}>${ico(x.icon, 30)}<span>${esc(x.label)}</span></label>`).join('')}</div></div>
+      ${issues.map((x, i) => `<label class="tile"><input type="radio" name="issue" value="${esc(x.id)}" ${x.id === pre ? 'checked' : ''}>${ico(x.icon, 30)}<span>${esc(x.label)}</span></label>`).join('')}</div></div>
     <div class="card"><div class="step"><b>${++n}</b>פרטים (לא חובה)</div>
-      <textarea name="details" maxlength="600" placeholder="מה בדיוק קרה? באיזו תוכנה?" aria-label="פרטים"></textarea>
+      <textarea name="details" maxlength="600" placeholder="מה בדיוק קרה? באיזו תוכנה?" aria-label="פרטים">${site ? esc(`בקשה לבדוק ולפתוח את האתר: ${site}\nלמה צריך אותו: `) : ''}</textarea>
       <div class="two"><div><label class="f" for="nm">שם <span style="color:#dc2626">*</span></label><input class="t" id="nm" name="name" maxlength="60" minlength="2" autocomplete="name" required></div>
       <div><label class="f" for="ph">טלפון לחזרה <span style="color:#dc2626">*</span></label><input class="t" id="ph" name="phone" type="tel" maxlength="20" dir="ltr" autocomplete="tel" required pattern="[0-9+\\-\\s]{9,20}" title="מספר טלפון, למשל 050-1234567"></div></div></div>
     <div class="card"><div class="step"><b>${++n}</b>צילום מסך / תמונה (לא חובה)</div>
@@ -788,9 +791,11 @@ async function agentApi(req, env, path, url, ctx) {
     const snap = await first(env, 'SELECT updated_at FROM hw_snapshot WHERE device_id=?', dev.id);
     const cust = await first(env, 'SELECT * FROM customers WHERE id=?', dev.customer_id);
     const lr = await latestRelease(env);
-    const lab = await first(env, 'SELECT label FROM devices WHERE id=?', dev.id);
+    const lab = await first(env, `SELECT d.*, ${ALERT_CODES} FROM devices d WHERE d.id=?`, dev.id);
+    const hl = healthOf(lab || {});
     return J({
       label: lab?.label || '',
+      health: { score: hl.score, level: hl.level, reasons: hl.reasons.slice(0, 4).map((x) => x.why) },
       now: t,
       report_url: `${url.origin}/r/${await ensureReportToken(env, cust)}?pc=${dev.id}&src=tray`,
       support: { company: s.wm_company || '', phone: s.wm_phone || '' },

@@ -83,6 +83,7 @@ namespace MiroDesk
                 }
                 icon.Text = ("MiroDesk · " + text).Substring(0, Math.Min(63, ("MiroDesk · " + text).Length));
                 ApplyWatermark(st.Revoked ? null : WatermarkConfig.Load(), st);
+                if (!st.Revoked) RemoteBanner.Check();
                 ShowMessages();
             }
             catch (Exception e) { Util.Log("tray: " + e.Message); }

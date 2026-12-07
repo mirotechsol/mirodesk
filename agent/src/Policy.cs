@@ -243,7 +243,7 @@ namespace MiroDesk
         {
             var r = new DnsRules
             {
-                Lock = p.@lock, SafeSearch = p.safesearch, Strict = p.filter == "strict",
+                Lock = p.@lock, SafeSearch = p.safesearch, Strict = p.filter == "strict", Level = p.filter ?? "off",
                 Upstream = (Upstreams.ContainsKey(p.filter) ? Upstreams[p.filter] : Upstreams["off"]).Select(IPAddress.Parse).ToArray(),
             };
             foreach (var d in p.block) r.Block.Add(d);

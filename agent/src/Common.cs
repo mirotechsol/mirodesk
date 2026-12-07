@@ -78,6 +78,9 @@ namespace MiroDesk
         public string PolicyError = "";
         public string ReportUrl = "";   // service-call page for this computer (tray: פתיחת קריאה)
         public string SupportPhone = "";
+        public int Health = -1;           // computer health 0–100 from the console (-1 = unknown)
+        public string HealthLevel = "";   // good | fair | bad
+        public string[] HealthWhy = new string[0];
         public static AgentState Load()
         {
             try { return Json.Parse<AgentState>(File.ReadAllText(Paths.State)) ?? new AgentState(); }

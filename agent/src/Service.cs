@@ -1,6 +1,7 @@
 using System;
 using System.Collections.Generic;
 using System.IO;
+using System.Linq;
 using System.ServiceProcess;
 using System.Threading;
 
@@ -122,6 +123,12 @@ namespace MiroDesk
             var ru = Json.Str(r, "report_url");
             if (ru.StartsWith("https://") || ru.StartsWith("http://")) state.ReportUrl = ru;
             state.SupportPhone = Json.Str(Json.Sub(r, "support"), "phone");
+            var hl = Json.Sub(r, "health");
+            if (hl != null)
+            {
+                state.Health = Json.Int(hl, "score", -1); state.HealthLevel = Json.Str(hl, "level");
+                object why; state.HealthWhy = hl.TryGetValue("reasons", out why) && why is System.Collections.ArrayList ? ((System.Collections.ArrayList)why).Cast<object>().Select(Convert.ToString).Take(4).ToArray() : new string[0];
+            }
             inventoryHours = Math.Max(1, Json.Int(r, "inventory_hours", 6));
             if (Json.Bool(r, "need_inventory")) inventoryNow = true;
 
