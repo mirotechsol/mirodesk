@@ -524,6 +524,38 @@ function openCallsFromCookies(req) {
   for (const m of (req.headers.get('cookie') || '').matchAll(/(?:^|;\s*)mpc_(\d+)=([a-z0-9]{24})/g)) out.push({ id: +m[1], ct: m[2] });
   return out.slice(0, 10);
 }
+// ---------- remote support for computers without the agent ("/support") ----------
+// The official RustDesk client, served under a name that carries our server and key, so it connects to our server
+// with nothing to set up (RustDesk reads host= / key= from its own file name).
+const MIROTECH_MARK = '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 120 120" width="64" height="64"><rect width="120" height="120" rx="28" fill="#11243E"/><g stroke-opacity=".22" stroke="#fff" stroke-width="2.5"><line x1="33" y1="33" x2="87" y2="33"/><line x1="25" y1="89" x2="95" y2="89"/></g><g fill="none" stroke-width="8" stroke-linecap="round" stroke-linejoin="round"><polyline points="25,89 33,33 60,64" stroke="#2596FF"/><polyline points="60,64 87,33 95,89" stroke="#FF8319"/></g><g stroke="#11243E" stroke-width="3.5"><circle cx="25" cy="89" r="9" fill="#2596FF"/><circle cx="33" cy="33" r="9" fill="#2596FF"/><circle cx="87" cy="33" r="9" fill="#FF8319"/><circle cx="95" cy="89" r="9" fill="#FF8319"/><circle cx="60" cy="64" r="10.5" fill="#fff"/></g></svg>';
+async function rustdeskAsset() {
+  const r = await fetch('https://github.com/rustdesk/rustdesk/releases/latest', { redirect: 'manual', headers: { 'user-agent': 'MiroDesk' } });
+  const tag = (r.headers.get('location') || '').split('/tag/')[1];
+  if (!tag || !/^[0-9][0-9a-z.\-]*$/i.test(tag)) return null;
+  return { tag, url: `https://github.com/rustdesk/rustdesk/releases/download/${tag}/rustdesk-${tag}-x86_64.exe` };
+}
+async function supportPage(req, env, url, sub) {
+  const s = await cfg(env);
+  const server = env.RD_SERVER || s.rd_server || '', key = env.RD_KEY || s.rd_key || '';
+  if (sub === 'download') {
+    if (!server || !key) return html('<h2 dir="rtl" style="font-family:Arial">שרת השליטה מרחוק עדיין לא הוגדר.</h2>', 503);
+    const a = await rustdeskAsset();
+    const f = a && await fetch(a.url, { headers: { 'user-agent': 'MiroDesk' } });
+    if (!f || !f.ok) return html('<h2 dir="rtl" style="font-family:Arial">ההורדה לא זמינה כרגע. נסו שוב בעוד כמה דקות.</h2>', 503);
+    const name = `MirotechSupport-host=${server},key=${key},.exe`;
+    return new Response(f.body, { headers: { 'content-type': 'application/octet-stream', 'content-disposition': `attachment; filename="${name.replace(/"/g, '')}"`, 'cache-control': 'no-store', ...(f.headers.get('content-length') ? { 'content-length': f.headers.get('content-length') } : {}) } });
+  }
+  const head = `<header class="top"><div style="display:inline-block;margin-bottom:10px">${MIROTECH_MARK}</div><h1>תמיכה מרחוק – מירוטק פתרונות</h1><p>נעזור לך ישירות במחשב, בלי להגיע</p></header>`;
+  const step = (n, t, d) => `<div class="card"><div class="step"><b>${n}</b>${t}</div><p class="mut" style="text-align:right;margin:0">${d}</p></div>`;
+  return html(reportShell('תמיכה מרחוק – מירוטק פתרונות', `
+    <div class="card" style="text-align:center"><p style="margin:0 0 12px;font-size:16px">מורידים, פותחים, ומקריאים לנו שני מספרים. זהו.</p>
+      <a href="/support/download" style="display:block;padding:16px;border-radius:14px;background:#F7801A;color:#fff;font-weight:800;font-size:18px;text-decoration:none">הורדת תוכנת התמיכה</a>
+      <p class="mut" style="margin:10px 0 0">Windows · לא צריך להתקין · בטוח לשימוש</p></div>
+    ${step(1, 'פותחים את הקובץ שירד', 'אם Windows שואל, לוחצים "הפעל". התוכנה נפתחת מיד בלי התקנה.')}
+    ${step(2, 'מקריאים לטכנאי את המזהה והסיסמה', 'בחלון שנפתח מופיעים "מזהה" (מספר בן 9 ספרות) ו"סיסמה". מקריאים אותם לטכנאי בטלפון.')}
+    ${step(3, 'מאשרים את החיבור', 'כשהטכנאי מתחבר, תופיע בקשה לאישור. לוחצים "קבל". אפשר לנתק בכל רגע בלחיצה על "נתק".')}
+    <p class="mut">כשסוגרים את התוכנה, החיבור מסתיים ואף אחד לא יכול להתחבר שוב בלי מזהה וסיסמה חדשים.</p>`, head));
+}
 async function reportPage(req, env, ctx, token, origin, sub, url) {
   const c = await first(env, 'SELECT * FROM customers WHERE report_token=?', token);
   if (!c) return html(reportShell('קישור לא תקין', '<div class="card"><div class="ok"><h2>הקישור לא תקין</h2><p class="mut">פנו לתמיכה הטכנית.</p></div></div>', '<header class="top"><h1>פתיחת קריאת שירות</h1></header>'), 404);
@@ -950,6 +982,7 @@ async function handle(req, env, ctx) {
     return r || html('<h2 dir="rtl" style="font-family:Arial">קובץ ההתקנה עדיין לא זמין. נסו שוב מאוחר יותר.</h2>', 503);
   }
   // service-call page (tray → פתיחת קריאה), like OmniPrint's QR page
+  if (M === 'GET' && (m = path.match(/^\/support(?:\/(download))?\/?$/))) return supportPage(req, env, url, m[1]);
   if ((m = path.match(/^\/r\/([a-z0-9]{20})(?:\/(cancel|logo))?$/))) return reportPage(req, env, ctx, m[1], origin, m[2], url);
   if (path === '/api/agent/ping') return J({ ok: true, service: 'mirodesk', time: now() });
   if (path.startsWith('/api/agent/')) return agentApi(req, env, path, url, ctx);

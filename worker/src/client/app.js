@@ -859,6 +859,9 @@ on(/^\/settings$/, async (m, q, main) => {
       ${s.rd_locked ? '<div class="banner blue">השרת מוגדר במשתני ה-Worker (RD_SERVER / RD_KEY).</div>' : ''}
       <div class="row"><div class="f"><label>כתובת שרת ID (hbbs)</label><input name="rd_server" value="${esc(s.rd_server)}" dir="ltr" placeholder="rd.mirotech.tech" ${s.rd_locked ? 'disabled' : dis}></div>
       <div class="f"><label>מפתח ציבורי (id_ed25519.pub)</label><input name="rd_key" value="${esc(s.rd_key)}" dir="ltr" ${s.rd_locked ? 'disabled' : dis}></div></div>
+      <div class="sup-h">מחשבים בלי ניטור</div>
+      <p class="small muted" style="margin:0 0 8px">שולחים ללקוח את הקישור. הוא מוריד את תוכנת התמיכה (בלי התקנה, כבר מחוברת לשרת שלנו) ומקריא לך מזהה וסיסמה.</p>
+      <div class="btns"><input readonly dir="ltr" value="${location.origin}/support" style="flex:1"><button class="btn sm sec" id="supcopy">העתקה</button><a class="btn sm sec" href="/support" target="_blank">פתיחה</a></div>
     </div>
     <div class="card"><h2>${I('settings')} סוכן ותדירות</h2>
       <div class="row"><div class="f"><label>דיווח מצב כל (שניות)</label><input name="poll_seconds" type="number" min="60" value="${esc(s.poll_seconds)}" ${dis}></div>
@@ -881,6 +884,7 @@ on(/^\/settings$/, async (m, q, main) => {
   const collect = () => form(main);
   const repaint = () => { $('#prev').innerHTML = wmPreview({ ...s, ...collect() }); };
   $$('[name=wm_company],[name=wm_phone]', main).forEach((el) => (el.oninput = repaint));
+  $('#supcopy').onclick = () => copy(`${location.origin}/support`, 'הקישור הועתק');
   $('#push').onclick = async () => { try { await enablePush(); toast('ההתרעות הופעלו במכשיר הזה ✔'); } catch (e) { fail(e); } };
   $('#ptest').onclick = async () => { try { const r = await api('/api/push/test', { method: 'POST' }); toast(r.sent.length ? 'נשלחה התרעת בדיקה' : 'אין מכשירים רשומים – הפעל התרעות קודם', !r.sent.length); } catch (e) { fail(e); } };
   const sv = $('#save');

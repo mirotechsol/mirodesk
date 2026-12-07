@@ -186,6 +186,8 @@ const form1 = await call('y', 'GET', rpath);
 assert.equal(form1.s, 200); assert.ok(String(form1.j).includes('DESKTOP-7QX2')); ok('service-call page shows this computer');
 const form2 = String((await call('y', 'GET', rpath + '&site=www.TikTok.com"><x')).j);
 assert.ok(form2.includes('value="site" checked') && form2.includes('www.tiktok.comx') && !form2.includes('"><x')); ok('block page opens a site request');
+const sup = await call('y', 'GET', '/support');
+assert.equal(sup.s, 200); assert.ok(String(sup.j).includes('/support/download')); ok('remote support page for computers without the agent');
 const tok = rpath.split('/r/')[1].split('?')[0];
 const pcId = rpath.match(/pc=(\d+)/)[1];
 let rf = new FormData(); rf.set('issue', 'network'); rf.set('name', 'ד'); rf.set('phone', '050-1234567'); rf.set('device_id', pcId);
