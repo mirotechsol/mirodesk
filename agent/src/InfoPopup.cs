@@ -52,6 +52,19 @@ namespace MiroDesk
             for (int i = 0; i < lines.Count; i++)
                 flow.Controls.Add(new Label { Text = lines[i], AutoSize = true, Font = new Font("Segoe UI", i == 0 ? 10.5f : 10f, i == 0 ? FontStyle.Bold : FontStyle.Regular), Margin = new Padding(0, 2, 0, 2) });
 
+            // protection status, when the console turned something on
+            var prot = new System.Collections.Generic.List<string>();
+            var lk = st.Lock ?? "off";
+            if (lk == "full") prot.Add("🔒 האינטרנט נעול על ידי מרכז הבקרה");
+            else if (lk == "allow") prot.Add("🔒 גלישה לאתרים מאושרים בלבד");
+            var flt = st.Filter == "family" ? "משפחתי" : st.Filter == "strict" ? "מחמיר" : st.Filter == "security" ? "אבטחה (אתרים מסוכנים)" : st.Filter == "custom" ? "חסימת אתרים" : "";
+            if (flt != "") prot.Add("🛡 סינון תוכן: " + flt);
+            if (st.Protected) prot.Add("🛡 הגנה מהסרה פעילה");
+            if (prot.Count > 0)
+            {
+                flow.Controls.Add(new Label { Text = "מצב הגנה", AutoSize = true, ForeColor = Color.FromArgb(242, 169, 0), Font = new Font("Segoe UI", 10f, FontStyle.Bold), Margin = new Padding(0, 10, 0, 2) });
+                foreach (var t in prot) flow.Controls.Add(new Label { Text = t, AutoSize = true, Font = new Font("Segoe UI", 10f), Margin = new Padding(0, 2, 0, 2) });
+            }
             if (!string.IsNullOrEmpty(st.ReportUrl))
             {
                 var call = new Button { Text = "פתיחת קריאת שירות", AutoSize = true, FlatStyle = FlatStyle.Flat, ForeColor = Color.FromArgb(17, 36, 62), BackColor = Color.FromArgb(242, 169, 0), Font = new Font("Segoe UI", 10f, FontStyle.Bold), Margin = new Padding(0, 10, 0, 0), Cursor = Cursors.Hand };

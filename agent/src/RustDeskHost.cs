@@ -1,6 +1,8 @@
 using System;
 using System.Diagnostics;
 using System.IO;
+using System.Net;
+using System.Security.Cryptography;
 using System.Text.RegularExpressions;
 
 namespace MiroDesk
@@ -25,6 +27,82 @@ namespace MiroDesk
             }
         }
         public static bool Present { get { return Exe != null; } }
+
+        /// <summary>
+        /// Until the MiroDesk build of RustDesk ships inside the installer (phase 3), a computer without RustDesk gets the
+        /// official RustDesk release from GitHub, installed silently as a service. Returns true when it was installed now.
+        /// </summary>
+        public static bool EnsureInstalled()
+        {
+            if (Present) return false;
+            var dir = Path.Combine(Paths.Root, "update");
+            Directory.CreateDirectory(dir);
+            var file = Path.Combine(dir, "rustdesk-setup.exe");
+            try
+            {
+                ServicePointManager.SecurityProtocol |= SecurityProtocolType.Tls12;
+                string url = null, sha = null;
+                // newest release: the API (with the file's SHA-256), else the github.com redirect to the tag
+                try
+                {
+                    var j = Json.Obj(Get("https://api.github.com/repos/rustdesk/rustdesk/releases/latest"));
+                    var assets = j["assets"] as System.Collections.ArrayList;
+                    foreach (System.Collections.Generic.Dictionary<string, object> a in assets)
+                    {
+                        var name = Json.Str(a, "name");
+                        if (!Regex.IsMatch(name, @"^rustdesk-\d+\.\d+\.\d+-x86_64\.exe$", RegexOptions.IgnoreCase)) continue;
+                        url = Json.Str(a, "browser_download_url");
+                        var dg = Json.Str(a, "digest");
+                        if (dg.StartsWith("sha256:")) sha = dg.Substring(7).ToLowerInvariant();
+                        break;
+                    }
+                }
+                catch (Exception e) { Util.Log("rustdesk: release api: " + e.Message); }
+                if (url == null)
+                {
+                    var req = (HttpWebRequest)WebRequest.Create("https://github.com/rustdesk/rustdesk/releases/latest");
+                    req.AllowAutoRedirect = false; req.UserAgent = "MiroDesk"; req.Timeout = 30000;
+                    using (var r = (HttpWebResponse)req.GetResponse())
+                    {
+                        var m = Regex.Match(r.Headers["Location"] ?? "", @"/tag/v?(\d+\.\d+\.\d+)$");
+                        if (!m.Success) throw new Exception("no RustDesk release found");
+                        url = "https://github.com/rustdesk/rustdesk/releases/download/" + m.Groups[1].Value + "/rustdesk-" + m.Groups[1].Value + "-x86_64.exe";
+                    }
+                }
+                Util.Log("rustdesk: downloading " + url);
+                using (var wc = new WebClient()) { wc.Headers["User-Agent"] = "MiroDesk"; wc.DownloadFile(url, file); }
+                var head = new byte[2];
+                using (var fs = File.OpenRead(file)) fs.Read(head, 0, 2);
+                if (new FileInfo(file).Length < 1000000 || head[0] != 'M' || head[1] != 'Z') throw new Exception("the download is not a Windows program");
+                if (sha != null)
+                {
+                    string got;
+                    using (var h = SHA256.Create()) using (var fs = File.OpenRead(file)) got = BitConverter.ToString(h.ComputeHash(fs)).Replace("-", "").ToLowerInvariant();
+                    if (got != sha) throw new Exception("SHA-256 mismatch");
+                }
+                using (var p = Process.Start(new ProcessStartInfo(file, "--silent-install") { UseShellExecute = false, CreateNoWindow = true, WorkingDirectory = dir }))
+                    p.WaitForExit(120000);
+                // the installer returns before it finishes copying: wait for rustdesk.exe
+                for (int i = 0; i < 60 && !Present; i++) System.Threading.Thread.Sleep(2000);
+                if (!Present) throw new Exception("RustDesk was not installed");
+                if (Exe.EndsWith("rustdesk.exe", StringComparison.OrdinalIgnoreCase))
+                {
+                    System.Threading.Thread.Sleep(5000);
+                    var svc = Array.Exists(System.ServiceProcess.ServiceController.GetServices(), x => x.ServiceName.Equals("RustDesk", StringComparison.OrdinalIgnoreCase));
+                    if (!svc) Run("--install-service", 60000);
+                }
+                Util.Log("rustdesk: installed " + (GetVersion() ?? ""));
+                return true;
+            }
+            catch (Exception e) { Util.Log("rustdesk: install failed: " + e.Message); return false; }
+            finally { try { File.Delete(file); } catch { } }
+        }
+        static string Get(string url)
+        {
+            var req = (HttpWebRequest)WebRequest.Create(url);
+            req.UserAgent = "MiroDesk"; req.Accept = "application/vnd.github+json"; req.Timeout = 30000;
+            using (var r = req.GetResponse()) using (var sr = new StreamReader(r.GetResponseStream())) return sr.ReadToEnd();
+        }
 
         static string Run(string args, int timeoutMs = 20000)
         {

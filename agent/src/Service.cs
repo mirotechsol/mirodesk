@@ -27,6 +27,8 @@ namespace MiroDesk
     public class Engine
     {
         readonly ManualResetEvent stop;
+        readonly AutoResetEvent wake = new AutoResetEvent(false);   // the console changed something → report now
+        long serverNow;                                 // server time of the last report (for /api/agent/wait)
         AgentConfig cfg;
         AgentState state;
         int pollSeconds = 300, inventoryHours = 6;
@@ -50,6 +52,7 @@ namespace MiroDesk
             if (policy != null) { try { Enforcer.Apply(policy, state); } catch (Exception e) { Util.Log("policy at start: " + e.Message); } }
             Gate.OnUninstall = how => { try { using (var c = new Cloud(AgentConfig.Load(), 15)) c.Post("api/agent/event", new Dictionary<string, object> { { "type", "uninstall" }, { "how", how } }); } catch { } };
             new Thread(() => Gate.Loop(stop)) { IsBackground = true, Name = "gate" }.Start();
+            new Thread(WaitLoop) { IsBackground = true, Name = "wait" }.Start();
             while (!stop.WaitOne(0))
             {
                 try { Tick(); }
@@ -64,7 +67,7 @@ namespace MiroDesk
                 try { state.Save(); } catch { }
                 // a new remote password or a requested inventory goes up right away, not at the next heartbeat
                 var soon = state.CloudOk && (pendingRdPassword != null || inventoryNow);
-                stop.WaitOne(TimeSpan.FromSeconds(soon ? 5 : state.CloudOk ? pollSeconds : Math.Min(pollSeconds, 120)));
+                WaitHandle.WaitAny(new WaitHandle[] { stop, wake }, TimeSpan.FromSeconds(soon ? 5 : state.CloudOk ? pollSeconds : Math.Min(pollSeconds, 120)));
             }
         }
 
@@ -75,6 +78,12 @@ namespace MiroDesk
             if (string.IsNullOrEmpty(cfg.Guid)) { cfg.Guid = Guid.NewGuid().ToString(); cfg.Save(); }
             if (string.IsNullOrEmpty(cfg.Token)) Enroll();
 
+            // no remote-control component yet: install RustDesk (at most every 6 hours), then give it a password
+            if (!RustDeskHost.Present && Util.Now() - state.RdInstallTry > 6 * 3600)
+            {
+                state.RdInstallTry = Util.Now(); state.Save();
+                if (RustDeskHost.EnsureInstalled()) RotatePassword();
+            }
             var due = inventoryNow || Util.Now() - state.LastInventory > inventoryHours * 3600;
             var body = new Dictionary<string, object>
             {
@@ -100,6 +109,8 @@ namespace MiroDesk
             if (due) { state.LastInventory = Util.Now(); inventoryNow = false; }
             state.CloudOk = true; state.Revoked = false; state.Error = ""; state.LastContact = Util.Now();
             pollSeconds = Math.Max(60, Json.Int(r, "poll_seconds", 300));
+            var sn = Json.Int(r, "now", 0);
+            if (sn > 0) Interlocked.Exchange(ref serverNow, sn);
             state.Label = Json.Str(r, "label");
             var ru = Json.Str(r, "report_url");
             if (ru.StartsWith("https://") || ru.StartsWith("http://")) state.ReportUrl = ru;
@@ -115,6 +126,33 @@ namespace MiroDesk
             if (r.TryGetValue("commands", out cmds) && cmds is System.Collections.ArrayList)
                 foreach (var o in (System.Collections.ArrayList)cmds) Execute(o as Dictionary<string, object>);
             UpdateTick(Json.Sub(r, "update"));
+        }
+
+        /// <summary>
+        /// Instant changes from the console (internet lock on/off, filter, blocked sites, commands): one request stays open
+        /// at the server (~50 s) and returns as soon as something changes for this computer; then the main loop reports now.
+        /// </summary>
+        void WaitLoop()
+        {
+            while (!stop.WaitOne(0))
+            {
+                int pause = 0;
+                try
+                {
+                    var c0 = AgentConfig.Load();
+                    var since = Interlocked.Read(ref serverNow);
+                    if (!c0.Valid || string.IsNullOrEmpty(c0.Token) || since == 0 || state == null || !state.CloudOk) pause = 15;
+                    else
+                    {
+                        Dictionary<string, object> r;
+                        using (var c = new Cloud(c0, 75)) r = c.Post("api/agent/wait", new Dictionary<string, object> { { "since", since - 1 } });
+                        if (Json.Bool(r, "wake")) { wake.Set(); pause = 3; }
+                    }
+                }
+                catch (CloudException e) { pause = e.Status == 404 ? 600 : 30; }   // 404: console not updated yet
+                catch { pause = 30; }
+                if (pause > 0) stop.WaitOne(TimeSpan.FromSeconds(pause));
+            }
         }
 
         void ApplyPolicy(PolicyConfig p)

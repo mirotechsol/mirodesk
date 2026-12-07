@@ -225,3 +225,6 @@ CREATE TABLE IF NOT EXISTS push_subs (
   endpoint TEXT NOT NULL UNIQUE,
   created_at INTEGER NOT NULL
 );
+
+-- instant changes (v1.2.1): set when the console changes this computer's policy; /api/agent/wait returns at once
+ALTER TABLE devices ADD COLUMN wake_at INTEGER;

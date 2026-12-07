@@ -671,6 +671,22 @@ async function agentApi(req, env, path, url) {
     const r = await installerResponse(env, 'MiroDesk_Setup.exe');
     return r || err('installer not available', 503);
   }
+  // instant changes: the agent keeps one request open; it returns as soon as the console changes the policy of this
+  // computer (internet lock on/off, filter, sites) or queues a command, and the agent then reports right away
+  if (M === 'POST' && path === '/api/agent/wait') {
+    const b = await body(req);
+    const since = num(b.since) || 0;
+    const until = Date.now() + Math.min(55000, num(env.WAIT_MS) ?? 50000);
+    for (;;) {
+      const t = now();
+      const w = await first(env, `SELECT d.wake_at, (SELECT 1 FROM commands c WHERE c.device_id=d.id AND c.delivered_at IS NULL AND c.expires>? AND COALESCE(c.not_before,0)<=? LIMIT 1) AS cmd
+        FROM devices d WHERE d.id=?`, t, t, dev.id);
+      if (!w) return err('unknown device', 401);
+      if ((w.wake_at || 0) > since || w.cmd) return J({ wake: true, now: t });
+      if (Date.now() >= until) return J({ wake: false, now: t });
+      await new Promise((r) => setTimeout(r, 3000));
+    }
+  }
   // the uninstaller / service tell the cloud that the agent is being removed (only after a valid code or console unlock)
   if (M === 'POST' && path === '/api/agent/event') {
     const b = await body(req);
@@ -742,6 +758,7 @@ async function agentApi(req, env, path, url) {
     const lab = await first(env, 'SELECT label FROM devices WHERE id=?', dev.id);
     return J({
       label: lab?.label || '',
+      now: t,
       report_url: `${url.origin}/r/${await ensureReportToken(env, cust)}?pc=${dev.id}&src=tray`,
       support: { company: s.wm_company || '', phone: s.wm_phone || '' },
       policy: agentPolicy(env, dev, cust, s, url.origin),
@@ -1194,6 +1211,7 @@ async function handle(req, env, ctx) {
     if (!p.protect && !isAdmin) return err('רק מנהל יכול לבטל הגנה מהסרה', 403);
     await run(env, 'UPDATE customers SET pol_filter=?, pol_safesearch=?, pol_cats=?, pol_block=?, pol_allow=?, pol_lock=?, pol_protect=? WHERE id=?',
       p.filter, p.safesearch ? 1 : 0, p.cats.join(','), p.block.join('\n'), p.allow.join('\n'), p.lock, p.protect ? 1 : 0, c.id);
+    await run(env, 'UPDATE devices SET wake_at=? WHERE customer_id=?', now(), c.id);
     await audit(env, req, user, 'policy_customer', c.name, { filter: p.filter, lock: p.lock, protect: p.protect, cats: p.cats, block: p.block.length, allow: p.allow.length });
     return J({ ok: true, policy: p });
   }
@@ -1249,7 +1267,7 @@ async function handle(req, env, ctx) {
       for (const k of Object.keys(b.policy || {})) if (k in n) o[k] = n[k];
       if (o.protect === false && !isAdmin) return err('רק מנהל יכול לבטל הגנה מהסרה', 403);
     }
-    await run(env, 'UPDATE devices SET policy=? WHERE id=?', o ? JSON.stringify(o) : null, d.id);
+    await run(env, 'UPDATE devices SET policy=?, wake_at=? WHERE id=?', o ? JSON.stringify(o) : null, now(), d.id);
     await audit(env, req, user, 'policy_device', d.label || d.hostname, o || { inherit: true });
     return J({ ok: true });
   }

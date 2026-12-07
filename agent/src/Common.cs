@@ -63,6 +63,7 @@ namespace MiroDesk
         public string Customer = "";
         public string Error = "";
         public string RdId = "";
+        public long RdInstallTry;       // last attempt to install RustDesk (none on the computer)
         public string Label = "";       // display name from the console (shown on the watermark)
         public bool Revoked;
         public string LatestVersion = "";

@@ -12,7 +12,7 @@ class Stmt {
   async first() { return db.prepare(this.sql).get(...this.p) ?? null; }
   async run() { const r = db.prepare(this.sql).run(...this.p); return { meta: { last_row_id: Number(r.lastInsertRowid), changes: r.changes } }; }
 }
-const env = { SETUP_KEY: 'k123', DB: { prepare: (s) => new Stmt(s), batch: async (a) => { const o = []; for (const s of a) o.push(await s.run()); return o; } } };
+const env = { SETUP_KEY: 'k123', WAIT_MS: '0', DB: { prepare: (s) => new Stmt(s), batch: async (a) => { const o = []; for (const s of a) o.push(await s.run()); return o; } } };
 const W = (await import('./worker.test.mjs')).default;
 const jar = {};
 async function call(who, method, path, body, headers = {}) {
@@ -203,6 +203,16 @@ assert.ok((await call('a', 'GET', `/api/customers/${c.j.id}`)).j.calls.length >=
 const mc = await call('a', 'POST', '/api/calls', { customer_id: c.j.id, title: 'התקנת מדפסת' });
 assert.equal(mc.s, 200); assert.equal((await call('a', 'POST', `/api/calls/${mc.j.id}/cancel`, { reason: 'כפול' })).s, 200); ok('manual call + cancel');
 assert.ok((await call('a', 'GET', '/api/push/key')).j.key.length > 40); ok('push key');
+
+// instant internet lock: the agent's open request returns as soon as the policy changes
+let rr = (await rep2()).j;
+assert.ok(rr.now > 0);
+assert.equal((await call('x', 'POST', '/api/agent/wait', { since: rr.now }, AH2)).j.wake, false);
+assert.equal((await call('a', 'PUT', `/api/customers/${c.j.id}/policy`, { lock: 'full' })).s, 200);
+assert.equal((await call('x', 'POST', '/api/agent/wait', { since: rr.now - 1 }, AH2)).j.wake, true);
+assert.equal((await rep2()).j.policy.lock, 'full');
+await call('a', 'PUT', `/api/customers/${c.j.id}/policy`, { lock: 'off' });
+assert.equal((await rep2()).j.policy.lock, 'off'); ok('internet lock wakes the agent at once');
 
 // offline cron
 db.prepare('UPDATE devices SET last_seen=last_seen-7200').run();
