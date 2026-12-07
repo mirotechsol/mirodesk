@@ -228,20 +228,33 @@ function bindAlerts(root, reload) {
 }
 
 // ---------- devices table + right-click menu ----------
+// ---------- health gauge ----------
+const HEALTH = { good: ['#15803D', 'תקין'], fair: ['#D97706', 'דורש תשומת לב'], bad: ['#B91C1C', 'דורש טיפול'] };
+function healthGauge(h, size = 150) {
+  if (!h) return '';
+  const [col] = HEALTH[h.level] || HEALTH.good;
+  const r = 54, c = Math.PI * r, val = Math.max(0, Math.min(100, h.score)) / 100;
+  return `<svg width="${size}" height="${size * 0.62}" viewBox="0 0 140 86" role="img" aria-label="בריאות ${h.score} מתוך 100">
+    <path d="M16 74 A54 54 0 0 1 124 74" fill="none" stroke="#E3E8F1" stroke-width="13" stroke-linecap="round"/>
+    <path d="M16 74 A54 54 0 0 1 124 74" fill="none" stroke="${col}" stroke-width="13" stroke-linecap="round" stroke-dasharray="${(c * val).toFixed(1)} ${c.toFixed(1)}"/>
+    <text x="70" y="66" text-anchor="middle" font-size="30" font-weight="800" fill="#0F1B2D">${h.score}</text></svg>`;
+}
+const healthPill = (h) => h ? `<span class="hp-pill" style="background:${HEALTH[h.level][0]}" title="${esc(HEALTH[h.level][1] + (h.reasons.length ? ': ' + h.reasons.map((x) => x.why).join(' · ') : ''))}">${h.score}</span>` : '';
 function devicesTable(list, withCustomer = true) {
   if (!list.length) return '<div class="empty">אין עדיין מחשבים. שלחו ללקוח את קישור ההתקנה מכרטיס הלקוח.</div>';
-  return `<div class="tw"><table><thead><tr><th></th><th>מחשב</th>${withCustomer ? '<th>לקוח</th>' : ''}<th>משתמש</th><th class="hide-md">מערכת הפעלה</th><th>מעבד</th><th>זיכרון</th><th>דיסק</th><th>RustDesk ID</th><th>דיווח אחרון</th><th></th></tr></thead><tbody>
+  return `<div class="tw"><table><thead><tr><th></th><th>מחשב</th>${withCustomer ? '<th>לקוח</th>' : ''}<th>משתמש</th><th class="hide-md">מערכת הפעלה</th><th>מעבד</th><th>זיכרון</th><th>דיסק</th><th>בריאות</th><th>RustDesk ID</th><th>דיווח אחרון</th><th></th></tr></thead><tbody>
     ${list.map((d) => `<tr class="click ctxable" data-dev="${d.id}">
       <td>${onlineDot(d)}</td><td><b>${devName(d)}</b>${d.pol_status && d.pol_status.lock && d.pol_status.lock !== 'off' ? ` <span class="tag warning" title="${esc(LOCK_HE[d.pol_status.lock])}">${I('lock', 11)}</span>` : ''}${d.label && d.hostname ? `<div class="small muted ltr">${esc(d.hostname)}</div>` : ''}</td>
       ${withCustomer ? `<td>${esc(d.customer)}</td>` : ''}
       <td class="small">${esc(d.logged_user || '—')}</td><td class="small hide-md">${esc((d.os || '—').replace('Microsoft ', ''))}</td>
-      <td>${mbar(d.cpu_pct)}</td><td>${mbar(d.ram_pct)}</td><td>${diskBar(d)}</td>
+      <td>${mbar(d.cpu_pct)}</td><td>${mbar(d.ram_pct)}</td><td>${diskBar(d)}</td><td>${healthPill(d.health)}</td>
       <td class="num">${d.rd_id ? `<span class="code">${esc(d.rd_id)}</span>` : '<span class="muted">—</span>'}</td>
       <td class="muted small">${ago(d.last_seen)}${d.alerts ? ` <span class="tag warning">${d.alerts}</span>` : ''}</td>
       <td><button class="btn sm sec" data-menu="${d.id}" aria-label="פעולות">⋮</button></td></tr>`).join('')}
     </tbody></table></div>
     <p class="small muted" style="margin-top:10px">טיפ: קליק ימני על מחשב פותח את תפריט הפעולות, כולל שליטה מרחוק.</p>`;
 }
+const MOBILE = matchMedia('(pointer: coarse)').matches && innerWidth < 900;
 let CTX = null;
 function closeCtx() { if (CTX) { CTX.remove(); CTX = null; } }
 document.addEventListener('click', (e) => { if (CTX && !CTX.contains(e.target)) closeCtx(); });
@@ -398,7 +411,9 @@ async function remoteControl(id) {
     <div class="btns" style="justify-content:center;gap:8px;margin-top:6px"><a class="btn" href="${esc(r.uri)}" id="open">${I('remote')} פתיחה ב-MiroDesk</a>
       <a class="btn sec" href="${esc(r.uri_rustdesk)}" id="open2">פתיחה ב-RustDesk רגיל</a></div>
     <p class="small muted" style="text-align:center;margin:0">לא נפתח? ודאו ש-MiroDesk (או RustDesk) מותקן במחשב שלכם, או העתיקו את המזהה והסיסמה ידנית.<br>הסיסמה מתחלפת אוטומטית 10 דקות אחרי החיבור.</p>
-    ${r.server ? `<details class="small"><summary class="muted">הגדרת RustDesk רגיל אצל הטכנאי (פעם אחת)</summary>
+    ${r.server ? `<details class="small" ${MOBILE ? 'open' : ''}><summary class="muted">${MOBILE ? 'שליטה מהטלפון – הגדרה חד-פעמית' : 'הגדרת RustDesk רגיל אצל הטכנאי (פעם אחת)'}</summary>
+      ${MOBILE ? `<p class="small" style="margin:6px 0">1. מתקינים את אפליקציית RustDesk: <a href="https://play.google.com/store/apps/details?id=com.carriez.flutter_hbb" target="_blank" rel="noopener">אנדרואיד</a> · <a href="https://apps.apple.com/app/id1581225015" target="_blank" rel="noopener">אייפון</a><br>
+        2. באפליקציה: הגדרות ← שרת ID/Relay ← מדביקים את שרת ה-ID וה-Key שלמטה (פעם אחת).<br>3. חוזרים לכאן, לוחצים "פתיחה ב-RustDesk רגיל", או מקלידים באפליקציה את המזהה ואת הסיסמה.</p>` : ''}
       <p class="small" style="margin:6px 0">ב-RustDesk ← הגדרות ← רשת ← שרת ID/Relay:</p>
       <div class="pw"><span class="muted">שרת ID:</span><span class="code">${esc(r.server)}</span><button class="btn sm sec" data-cp="${esc(r.server)}">${I('copy', 14)}</button></div>
       ${r.key ? `<div class="pw"><span class="muted">Key:</span><span class="code" style="font-size:11px">${esc(r.key)}</span><button class="btn sm sec" data-cp="${esc(r.key)}">${I('copy', 14)}</button></div>` : ''}</details>` : ''}
@@ -569,6 +584,8 @@ on(/^\/devices\/(\d+)$/, async (m, q, main) => {
     const outdated = r.latest_version && d.agent_version && verGt(r.latest_version, d.agent_version);
     main.innerHTML = top(`${onlineDot(d)} ${devName(d)}`, `<button class="btn" id="rc">${I('remote')} שליטה מרחוק</button><button class="btn sec" id="more">⋮ פעולות</button>`) + `
       <p class="muted" style="margin:-8px 0 8px"><a href="#/customers/${d.customer_id}">${esc(d.customer)}</a> · ${d.online ? 'מחובר עכשיו' : 'דיווח אחרון ' + ago(d.last_seen)}</p>
+      <div class="card health"><div class="hg">${healthGauge(d.health)}<div class="hl" style="color:${HEALTH[d.health.level][0]}">${HEALTH[d.health.level][1]}</div></div>
+        <div class="hr"><h2 style="margin-bottom:8px">בריאות המחשב</h2>${d.health.reasons.length ? `<ul>${d.health.reasons.map((x) => `<li><span class="muted">−${x.n}</span> ${esc(x.why)}</li>`).join('')}</ul>` : '<p class="muted" style="margin:0">הכל תקין: מקום בדיסק, זיכרון, מעבד, אנטי-וירוס ועדכונים.</p>'}</div></div>
       <div class="grid g4" style="margin-bottom:8px">
         <div class="kpi"><div class="l">מעבד</div><div class="v">${d.cpu_pct != null ? Math.round(d.cpu_pct) + '%' : '—'}</div><div class="s">${esc(d.cpu || '')}</div></div>
         <div class="kpi"><div class="l">זיכרון</div><div class="v">${d.ram_pct != null ? Math.round(d.ram_pct) + '%' : '—'}</div><div class="s">${d.ram_gb ? fmt(d.ram_gb, 1) + ' GB מותקן' : ''}</div></div>

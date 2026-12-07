@@ -223,7 +223,27 @@ const flt = (v) => (v === null || v === undefined || v === '' || isNaN(+v) ? nul
 const enrollCode = () => 'M' + rnd(19);
 const DEFAULTS = { poll_seconds: '300', inventory_hours: '6', wm_company: 'Mirotech Solutions', wm_phone: '', disk_warn_pct: '10', disk_crit_pct: '3', metrics_days: '30' };
 async function cfg(env) { return { ...DEFAULTS, ...(await getSettings(env)) }; }
-const pubDevice = (d) => { if (!d) return d; const { token_hash, rd_pass, uninst_secret, policy, pol_status, ...rest } = d; return { ...rest, online: online(d), has_rd_pass: !!rd_pass, override: deviceOverride(d), pol_status: jparse(pol_status) }; };
+// computer health 0–100 (gauge in the console): disk space, memory, CPU, disk SMART, antivirus, pending reboot, uptime
+function healthOf(d) {
+  const codes = String(d.alert_codes || '').split(',').filter(Boolean);
+  const r = [];
+  const minus = (n, why) => r.push({ n, why });
+  if (d.disk_total_gb) {
+    const pct = (d.disk_free_gb / d.disk_total_gb) * 100;
+    if (pct < 3) minus(40, `דיסק כמעט מלא (${Math.round(pct)}% פנוי)`); else if (pct < 10) minus(20, `מעט מקום בדיסק (${Math.round(pct)}% פנוי)`); else if (pct < 20) minus(8, `מקום בדיסק מתמעט (${Math.round(pct)}% פנוי)`);
+  }
+  if (codes.includes('smart_fail')) minus(40, 'הדיסק מדווח על תקלה (SMART)');
+  if (codes.includes('av_off')) minus(30, 'האנטי-וירוס כבוי');
+  if (d.ram_pct >= 95) minus(15, `זיכרון מלא (${Math.round(d.ram_pct)}%)`); else if (d.ram_pct >= 85) minus(8, `זיכרון עמוס (${Math.round(d.ram_pct)}%)`);
+  if (d.cpu_pct >= 90) minus(10, `מעבד עמוס (${Math.round(d.cpu_pct)}%)`);
+  if (codes.includes('reboot')) minus(8, 'ממתין להפעלה מחדש אחרי עדכונים');
+  if (d.boot_ts && now() - d.boot_ts > 30 * DAY) minus(5, `לא הופעל מחדש ${Math.floor((now() - d.boot_ts) / DAY)} ימים`);
+  if (d.ram_gb && d.ram_gb < 7.5) minus(5, `רק ${Math.round(d.ram_gb)}GB זיכרון`);
+  const score = Math.max(0, 100 - r.reduce((a, x) => a + x.n, 0));
+  return { score, level: score >= 85 ? 'good' : score >= 60 ? 'fair' : 'bad', reasons: r.sort((a, b) => b.n - a.n) };
+}
+const pubDevice = (d) => { if (!d) return d; const { token_hash, rd_pass, uninst_secret, policy, pol_status, alert_codes, ...rest } = d; return { ...rest, online: online(d), has_rd_pass: !!rd_pass, override: deviceOverride(d), pol_status: jparse(pol_status), health: healthOf(d) }; };
+const ALERT_CODES = `(SELECT group_concat(a.code) FROM alerts a WHERE a.device_id=d.id AND a.resolved_at IS NULL) AS alert_codes`;
 
 // open / resolve one alert per (device, code)
 async function setAlert(env, dev, code, active, severity = 'warning', message = '') {
@@ -1176,7 +1196,7 @@ async function handle(req, env, ctx) {
     const c = await first(env, 'SELECT * FROM customers WHERE id=?', +m[1]);
     if (!c) return err('הלקוח לא נמצא', 404);
     if (M === 'GET') {
-      const devices = await all(env, 'SELECT * FROM devices WHERE customer_id=? AND revoked=0 ORDER BY COALESCE(label,hostname)', c.id);
+      const devices = await all(env, `SELECT d.*, ${ALERT_CODES} FROM devices d WHERE d.customer_id=? AND d.revoked=0 ORDER BY COALESCE(d.label,d.hostname)`, c.id);
       const alerts = await all(env, `SELECT a.*, d.hostname, d.label FROM alerts a JOIN devices d ON d.id=a.device_id WHERE a.customer_id=? AND a.resolved_at IS NULL ORDER BY a.started_at DESC`, c.id);
       const calls = await all(env, `${CALL_SELECT} WHERE s.customer_id=? ORDER BY s.created_at DESC LIMIT 200`, c.id);
       return J({ customer: { ...c, install_url: `${origin}/i/${c.enroll_code}`, report_url: `${origin}/r/${await ensureReportToken(env, c)}`, policy: customerPolicy(c) }, devices: devices.map(pubDevice), alerts, calls, cats: CAT_KEYS });
@@ -1219,13 +1239,13 @@ async function handle(req, env, ctx) {
   // ----- devices -----
   if (path === '/api/devices' && M === 'GET') {
     const q = `%${(url.searchParams.get('q') || '').trim()}%`;
-    const list = await all(env, `SELECT d.*, c.name AS customer, (SELECT COUNT(*) FROM alerts a WHERE a.device_id=d.id AND a.resolved_at IS NULL) AS alerts
+    const list = await all(env, `SELECT d.*, c.name AS customer, (SELECT COUNT(*) FROM alerts a WHERE a.device_id=d.id AND a.resolved_at IS NULL) AS alerts, ${ALERT_CODES}
       FROM devices d JOIN customers c ON c.id=d.customer_id WHERE d.revoked=0 AND (? = '%%' OR d.hostname LIKE ? OR d.label LIKE ? OR c.name LIKE ? OR d.logged_user LIKE ? OR d.rd_id LIKE ? OR d.serial LIKE ?)
       ORDER BY c.name, COALESCE(d.label, d.hostname) LIMIT 2000`, q, q, q, q, q, q, q);
     return J({ devices: list.map(pubDevice) });
   }
   if ((m = path.match(/^\/api\/devices\/(\d+)$/))) {
-    const d = await first(env, 'SELECT d.*, c.name AS customer FROM devices d JOIN customers c ON c.id=d.customer_id WHERE d.id=?', +m[1]);
+    const d = await first(env, `SELECT d.*, c.name AS customer, ${ALERT_CODES} FROM devices d JOIN customers c ON c.id=d.customer_id WHERE d.id=?`, +m[1]);
     if (!d) return err('המחשב לא נמצא', 404);
     if (M === 'GET') {
       const hw = await first(env, 'SELECT json, updated_at FROM hw_snapshot WHERE device_id=?', d.id);
