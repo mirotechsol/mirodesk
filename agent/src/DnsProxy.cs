@@ -53,6 +53,7 @@ namespace MiroDesk
         public bool Start()
         {
             running = true;
+            BlockPage.Start();
             foreach (var ip in new[] { IPAddress.Loopback, IPAddress.IPv6Loopback })
             {
                 try
@@ -265,8 +266,9 @@ namespace MiroDesk
 
         static byte[] BlockResponse(byte[] q, int qtype, int qend)
         {
-            if (qtype == 1) return Build(q, qend, 0, new List<byte[]> { Rr(1, 60, new byte[4]) });
-            if (qtype == 28) return Build(q, qend, 0, new List<byte[]> { Rr(28, 60, new byte[16]) });
+            // with the branded page running: IPv4 → our page, no IPv6 answer (so the browser goes to the page)
+            if (qtype == 1) return Build(q, qend, 0, new List<byte[]> { Rr(1, 10, BlockPage.Running ? BlockPage.Ip.GetAddressBytes() : new byte[4]) });
+            if (qtype == 28) return Build(q, qend, 0, BlockPage.Running ? new List<byte[]>() : new List<byte[]> { Rr(28, 60, new byte[16]) });
             return Build(q, qend, 0, new List<byte[]>());     // no data
         }
 
@@ -381,6 +383,7 @@ namespace MiroDesk
         public void Dispose()
         {
             running = false;
+            BlockPage.Stop();
             foreach (var u in udp) { try { u.Close(); } catch { } }
             foreach (var t in tcp) { try { t.Stop(); } catch { } }
             udp.Clear(); tcp.Clear();
