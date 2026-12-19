@@ -230,10 +230,15 @@ assert.ok(!(await call('a', 'GET', '/api/alerts')).j.alerts.find((a) => a.code =
 assert.ok((await rep2()).j.commands.find((x) => x.kind === 'release_isolation')); ok('release isolation command');
 await call('a', 'PUT', `/api/customers/${c.j.id}/policy`, { ransom: false });
 assert.equal((await rep2()).j.policy.ransom, false); ok('ransomware guard can be turned off');
+assert.equal((await call('a', 'GET', '/api/settings')).j.settings.ext_id, 'gmojihdklkpmnfohjcelpchocdjcibdd'); ok('SafeView store id by default');
 assert.equal((await call('a', 'POST', '/api/settings', { ext_id: 'not-an-id' })).s, 400);
 assert.equal((await call('a', 'POST', '/api/settings', { ext_id: 'abcdefghijklmnopabcdefghijklmnop' })).s, 200);
 await call('a', 'PUT', `/api/customers/${c.j.id}/policy`, { img: 'strict' });
 let pimg = (await rep2()).j.policy; assert.equal(pimg.img, 'strict'); assert.equal(pimg.ext_id, 'abcdefghijklmnopabcdefghijklmnop'); ok('image blurring policy + extension id');
+assert.equal(pimg.ext_ff, '');
+assert.equal((await call('a', 'POST', '/api/settings', { ext_ff: 'not an id' })).s, 400);
+assert.equal((await call('a', 'POST', '/api/settings', { ext_ff: 'safeview@mirotech.solutions' })).s, 200);
+assert.equal((await rep2()).j.policy.ext_ff, 'safeview@mirotech.solutions'); ok('Firefox add-on id');
 await call('a', 'PUT', `/api/customers/${c.j.id}/policy`, { youtube: 'block', yt_allow: 'https://www.youtube.com/watch?v=dQw4w9WgXcQ\nhttps://youtube.com/playlist?list=PLabcdef123\nyoutu.be/abcdefgh\nhttps://www.youtube.com/@kan11\nhttps://evil.com/@x' });
 let pyt = (await rep2()).j.policy; assert.equal(pyt.youtube, 'block');
 assert.deepEqual(pyt.yt_allow, ['youtube.com/watch?v=dQw4w9WgXcQ', 'youtube.com/watch?list=PLabcdef123', 'youtube.com/playlist?list=PLabcdef123', 'youtube.com/watch?v=abcdefgh', 'youtube.com/@kan11']);

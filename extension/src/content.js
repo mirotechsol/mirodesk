@@ -1,12 +1,13 @@
 // Mirotech SafeView – content script: finds images and videos, asks the classifier, reveals the safe ones.
 (() => {
   if (window.__msv) return; window.__msv = true;
+  const api = globalThis.browser || chrome;     // Firefox: promise-based browser.*; Chrome, Edge, Brave: chrome.*
   const root = document.documentElement;
   const MIN = 48;                       // icons and tiny thumbnails are never a problem
   const seen = new WeakMap();           // element → src checked
   let enabled = true;
 
-  chrome.runtime.sendMessage({ t: 'cfg' }).then((c) => { enabled = !c || c.enabled !== false; if (!enabled) root.classList.add('msv-off'); }).catch(() => {});
+  api.runtime.sendMessage({ t: 'cfg' }).then((c) => { enabled = !c || c.enabled !== false; if (!enabled) root.classList.add('msv-off'); }).catch(() => {});
 
   const mark = (el, v) => { el.dataset.msv = v; };
   const big = (el) => { const r = el.getBoundingClientRect(); const w = el.naturalWidth || el.videoWidth || r.width; const h = el.naturalHeight || el.videoHeight || r.height; return w >= MIN && h >= MIN && r.width >= 24 && r.height >= 24; };
@@ -29,7 +30,7 @@
     const local = /^(data|blob):/.test(src) || new URL(src, location.href).origin === location.origin;
     const data = local ? snap(img) : null;
     try {
-      const r = await chrome.runtime.sendMessage({ t: 'img', src: data ? null : src, data });
+      const r = await api.runtime.sendMessage({ t: 'img', src: data ? null : src, data });
       if ((img.currentSrc || img.src) === src) mark(img, r && r.nsfw ? 'bad' : 'ok');
     } catch { mark(img, 'ok'); }        // extension reloading: fail open for images
   }
@@ -47,7 +48,7 @@
     const data = snap(v);
     if (!data) { v.dataset.msvTaint = '1'; v.title = v.title || 'SafeView: לחצו להצגת הסרטון'; return; }
     try {
-      const r = await chrome.runtime.sendMessage({ t: 'img', data, video: true });
+      const r = await api.runtime.sendMessage({ t: 'img', data, video: true });
       mark(v, r && r.nsfw ? 'bad' : 'ok');
       if (r && r.nsfw && !v.paused) v.pause();
     } catch {}
