@@ -25,13 +25,14 @@ namespace MiroDesk
         public string[] mgmt = new string[0];
         public bool ransom = true;           // anti-ransomware (decoy files + isolation)
         public string img = "off";           // browser image/video blurring (SafeView extension): off | normal | strict
-        public string ext_id = "";
+        public string ext_id = "";           // SafeView id in the Chrome Web Store (Chrome, Edge and Brave install it from there)
+        public string ext_ff = "";           // SafeView id on addons.mozilla.org (Firefox installs it from there); empty = not published yet
         public string youtube = "off";       // off | moderate | strict | block
-        public string[] yt_allow = new string[0];   // browser URL-allowlist patterns when YouTube is blocked           // SafeView id in the Chrome Web Store (Chrome, Edge and Brave install it from there)
+        public string[] yt_allow = new string[0];   // browser URL-allowlist patterns when YouTube is blocked
         public bool isolate;                 // local only: computer isolated after a ransomware hit
 
         public bool FilterActive { get { return filter != "off" || safesearch || block.Length > 0 || @lock != "off" || (youtube != null && youtube != "off"); } }
-        public string Key() { return string.Join("|", filter, safesearch, @lock, protect, allow_uninstall, string.Join(",", block), string.Join(",", allow), string.Join(",", mgmt), ransom, isolate, img, ext_id, youtube, string.Join(",", yt_allow ?? new string[0])); }
+        public string Key() { return string.Join("|", filter, safesearch, @lock, protect, allow_uninstall, string.Join(",", block), string.Join(",", allow), string.Join(",", mgmt), ransom, isolate, img, ext_id, ext_ff, youtube, string.Join(",", yt_allow ?? new string[0])); }
 
         public static PolicyConfig Load()
         {
@@ -48,7 +49,7 @@ namespace MiroDesk
                 filter = Json.Str(d, "filter"), safesearch = Json.Bool(d, "safesearch"), block = arr("block"), allow = arr("allow"),
                 @lock = Json.Str(d, "lock"), protect = Json.Bool(d, "protect"), allow_uninstall = Json.Bool(d, "allow_uninstall"),
                 secret = Json.Str(d, "secret"), mgmt = arr("mgmt"), ransom = !d.ContainsKey("ransom") || Json.Bool(d, "ransom"),
-                img = string.IsNullOrEmpty(Json.Str(d, "img")) ? "off" : Json.Str(d, "img"), ext_id = Json.Str(d, "ext_id"),
+                img = string.IsNullOrEmpty(Json.Str(d, "img")) ? "off" : Json.Str(d, "img"), ext_id = Json.Str(d, "ext_id"), ext_ff = Json.Str(d, "ext_ff"),
                 youtube = string.IsNullOrEmpty(Json.Str(d, "youtube")) ? "off" : Json.Str(d, "youtube"), yt_allow = arr("yt_allow"),
             };
         }
@@ -451,6 +452,14 @@ namespace MiroDesk
                 }
                 if (p.filter == "strict") want.Add(new[] { b, b.Contains("Edge") ? "InPrivateModeAvailability" : "IncognitoModeAvailability", "1", "d" });
             }
+            const string ff = @"SOFTWARE\Policies\Mozilla\Firefox";
+            if (p.img != "off" && System.Text.RegularExpressions.Regex.IsMatch(p.ext_ff ?? "", @"^([A-Za-z0-9._+-]+@[A-Za-z0-9.-]+|\{[0-9A-Fa-f-]{36}\})$"))
+            {   // SafeView for Firefox: force-installed from addons.mozilla.org, allowed in private windows (Firefox can do that by policy,
+                // so private browsing stays on), settings through the "3rdparty" policy (managed storage)
+                want.Add(new[] { ff, "ExtensionSettings", FirefoxExtensionSettings(p.ext_ff), "m" });
+                want.Add(new[] { ff + @"\3rdparty\Extensions\" + p.ext_ff, "enabled", "1", "d" });
+                want.Add(new[] { ff + @"\3rdparty\Extensions\" + p.ext_ff, "level", p.img == "strict" || p.filter == "strict" ? "strict" : "normal", "s" });
+            }
             if (p.FilterActive) {
             want.Add(new[] { @"SOFTWARE\Policies\Mozilla\Firefox\DNSOverHTTPS", "Enabled", "0", "d" });
             want.Add(new[] { @"SOFTWARE\Policies\Mozilla\Firefox\DNSOverHTTPS", "Locked", "1", "d" });
@@ -465,11 +474,39 @@ namespace MiroDesk
                 using (var k = Registry.LocalMachine.CreateSubKey(w[0]))
                 {
                     var cur = k.GetValue(w[1]);
-                    if (!ps.RegSet.Any(o => o[0] == w[0] && o[1] == w[1])) ps.RegSet.Add(new[] { w[0], w[1], cur == null ? "\0" : Convert.ToString(cur), w[3] });
+                    var curS = cur is string[] ? string.Join("\n", (string[])cur) : Convert.ToString(cur);
+                    if (!ps.RegSet.Any(o => o[0] == w[0] && o[1] == w[1])) ps.RegSet.Add(new[] { w[0], w[1], cur == null ? "\0" : curS, w[3] });
                     if (w[3] == "d") { if (!(cur is int) || (int)cur != int.Parse(w[2])) k.SetValue(w[1], int.Parse(w[2]), RegistryValueKind.DWord); }
-                    else if (Convert.ToString(cur) != w[2]) k.SetValue(w[1], w[2], RegistryValueKind.String);
+                    else if (w[3] == "m") { if (curS != w[2]) k.SetValue(w[1], w[2].Split('\n'), RegistryValueKind.MultiString); }
+                    else if (curS != w[2]) k.SetValue(w[1], w[2], RegistryValueKind.String);
                 }
             }
+        }
+
+        /// <summary>Firefox ExtensionSettings (one JSON value): SafeView force-installed. Entries another tool put there for other
+        /// extensions are kept; the value as it was is put back when SafeView is turned off.</summary>
+        static string FirefoxExtensionSettings(string id)
+        {
+            var d = new Dictionary<string, object>();
+            try
+            {
+                using (var k = Registry.LocalMachine.OpenSubKey(@"SOFTWARE\Policies\Mozilla\Firefox"))
+                {
+                    var cur = k == null ? null : k.GetValue("ExtensionSettings");
+                    var txt = cur is string[] ? string.Join("\n", (string[])cur) : cur as string;
+                    if (!string.IsNullOrEmpty(txt))
+                    {
+                        var old = Json.Obj(txt);
+                        if (old != null) foreach (var kv in old) if (kv.Key != id) d[kv.Key] = kv.Value;
+                    }
+                }
+            }
+            catch { }
+            d[id] = new Dictionary<string, object> {
+                { "installation_mode", "force_installed" },
+                { "install_url", "https://addons.mozilla.org/firefox/downloads/latest/" + id + "/latest.xpi" },
+                { "private_browsing", true } };
+            return Json.Write(d);
         }
 
         static void RestoreRegistry(PolicyState ps)
@@ -487,6 +524,7 @@ namespace MiroDesk
                     if (k == null) return;
                     if (o[2] == "\0") k.DeleteValue(o[1], false);
                     else if (o[3] == "d") k.SetValue(o[1], int.Parse(o[2]), RegistryValueKind.DWord);
+                    else if (o[3] == "m") k.SetValue(o[1], o[2].Split('\n'), RegistryValueKind.MultiString);
                     else k.SetValue(o[1], o[2], RegistryValueKind.String);
                 }
             }

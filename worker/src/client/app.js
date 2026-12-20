@@ -875,6 +875,8 @@ on(/^\/settings$/, async (m, q, main) => {
       <div class="f"><label>מפתח ציבורי (id_ed25519.pub)</label><input name="rd_key" value="${esc(s.rd_key)}" dir="ltr" ${s.rd_locked ? 'disabled' : dis}></div></div>
       <div class="sup-h">תוסף טשטוש תמונות (SafeView)</div>
       <div class="f"><label>מזהה התוסף בחנות של Chrome (32 אותיות)</label><input name="ext_id" value="${esc(s.ext_id || '')}" dir="ltr" placeholder="abcdefghijklmnopabcdefghijklmnop" ${dis}></div>
+      <div class="f"><label>מזהה התוסף ב-Firefox (אחרי אישור של Mozilla)</label><input name="ext_ff" value="${esc(s.ext_ff || '')}" dir="ltr" placeholder="safeview@mirotech.solutions" ${dis}></div>
+      <p class="small muted" style="margin:0 0 8px">התוסף מותקן אוטומטית ב-Chrome, Edge ו-Brave (ומ-Firefox כשהמזהה שלו מוזן) בכל לקוח שהפעיל "טשטוש תמונות וסרטונים".</p>
       <div class="sup-h">מחשבים בלי ניטור</div>
       <p class="small muted" style="margin:0 0 8px">שולחים ללקוח את הקישור. הוא מוריד את תוכנת התמיכה (בלי התקנה, כבר מחוברת לשרת שלנו) ומקריא לך מזהה וסיסמה.</p>
       <div class="btns"><input readonly dir="ltr" value="${location.origin}/support" style="flex:1"><button class="btn sm sec" id="supcopy">העתקה</button><a class="btn sm sec" href="/support" target="_blank">פתיחה</a></div>

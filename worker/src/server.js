@@ -221,7 +221,10 @@ const online = (d) => !!(d && d.last_seen && now() - d.last_seen < ONLINE_SEC);
 const str = (v, n = 200) => (v === null || v === undefined ? null : String(v).slice(0, n));
 const flt = (v) => (v === null || v === undefined || v === '' || isNaN(+v) ? null : Math.round(+v * 10) / 10);
 const enrollCode = () => 'M' + rnd(19);
-const DEFAULTS = { poll_seconds: '300', inventory_hours: '6', wm_company: 'Mirotech Solutions', wm_phone: '', disk_warn_pct: '10', disk_crit_pct: '3', metrics_days: '30' };
+const DEFAULTS = { poll_seconds: '300', inventory_hours: '6', wm_company: 'Mirotech Solutions', wm_phone: '', disk_warn_pct: '10', disk_crit_pct: '3', metrics_days: '30',
+  ext_id: 'gmojihdklkpmnfohjcelpchocdjcibdd',   // Mirotech SafeView in the Chrome Web Store (approved 2026-12)
+  ext_ff: '' };                                 // SafeView on addons.mozilla.org, e.g. safeview@mirotech.solutions, once Mozilla approves it
+const FF_ID = /^([A-Za-z0-9._+-]+@[A-Za-z0-9.-]+|\{[0-9A-Fa-f-]{36}\})$/;
 async function cfg(env) { return { ...DEFAULTS, ...(await getSettings(env)) }; }
 // computer health 0–100 (gauge in the console): disk space, memory, CPU, disk SMART, antivirus, pending reboot, uptime
 function healthOf(d) {
@@ -388,7 +391,7 @@ function agentPolicy(env, dev, c, s, origin) {
   for (const a of p.allow) block.delete(a);
   return {
     filter: p.filter, safesearch: p.safesearch || p.filter === 'family' || p.filter === 'strict', block: [...block], allow: p.allow, lock: p.lock,
-    protect: p.protect, ransom: p.ransom, img: p.img, youtube: p.youtube, yt_allow: p.youtube === 'block' ? p.yt_allow : [], ext_id: /^[a-p]{32}$/.test(s.ext_id || '') ? s.ext_id : '', allow_uninstall: !p.protect || (dev.unlock_until || 0) > now(), secret: dev.uninst_secret || '',
+    protect: p.protect, ransom: p.ransom, img: p.img, youtube: p.youtube, yt_allow: p.youtube === 'block' ? p.yt_allow : [], ext_id: /^[a-p]{32}$/.test(s.ext_id || '') ? s.ext_id : '', ext_ff: FF_ID.test(s.ext_ff || '') ? s.ext_ff : '', allow_uninstall: !p.protect || (dev.unlock_until || 0) > now(), secret: dev.uninst_secret || '',
     mgmt: [hostOf(origin), hostOf(env.RD_SERVER || s.rd_server || '')].filter(Boolean),
   };
 }
@@ -1096,7 +1099,7 @@ async function handle(req, env, ctx) {
       const s = await cfg(env);
       return J({ settings: { wm_company: s.wm_company, wm_phone: s.wm_phone, poll_seconds: s.poll_seconds, inventory_hours: s.inventory_hours,
         disk_warn_pct: s.disk_warn_pct, disk_crit_pct: s.disk_crit_pct, rd_server: env.RD_SERVER || s.rd_server || '', rd_key: env.RD_KEY || s.rd_key || '',
-        rd_locked: !!env.RD_SERVER, installer_url: s.installer_url || '', has_logo: !!s.wm_logo, logo_ver: +(s.wm_logo_ver || 0), auto_update: s.auto_update !== '0', ext_id: s.ext_id || '' },
+        rd_locked: !!env.RD_SERVER, installer_url: s.installer_url || '', has_logo: !!s.wm_logo, logo_ver: +(s.wm_logo_ver || 0), auto_update: s.auto_update !== '0', ext_id: s.ext_id || '', ext_ff: s.ext_ff || '' },
         update: await (async () => { const lr = await latestRelease(env); const vs = await all(env, 'SELECT agent_version AS v, COUNT(*) AS n FROM devices WHERE revoked=0 AND agent_version IS NOT NULL GROUP BY 1');
           return { latest: lr.version, error: (await getSettings(env)).latest_error || '', outdated: lr.version ? vs.filter((x) => verGt(lr.version, x.v)).reduce((a, x) => a + x.n, 0) : 0, versions: vs }; })() });
     }
@@ -1112,6 +1115,12 @@ async function handle(req, env, ctx) {
         if (id && !/^[a-p]{32}$/.test(id)) return err('מזהה התוסף צריך להיות 32 אותיות a-p, כמו שמופיע בחנות של Chrome');
         await setSetting(env, 'ext_id', id);
         if (id !== (s0.ext_id || '')) await run(env, 'UPDATE devices SET wake_at=? WHERE revoked=0', now());
+      }
+      if (b.ext_ff !== undefined) {
+        const id = String(b.ext_ff).trim();
+        if (id && !FF_ID.test(id)) return err('מזהה התוסף ב-Firefox נראה כמו safeview@mirotech.solutions (כמו שמופיע בדף התוסף ב-addons.mozilla.org)');
+        await setSetting(env, 'ext_ff', id);
+        if (id !== (s0.ext_ff || '')) await run(env, 'UPDATE devices SET wake_at=? WHERE revoked=0', now());
       }
       if (b.auto_update !== undefined) await setSetting(env, 'auto_update', bool(b.auto_update, true) ? '1' : '0');
       if (b.installer_url !== undefined) await setSetting(env, 'latest_checked', '0');
